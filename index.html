@@ -1,0 +1,1801 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="data:,">
+<title>GestureSynth by Benyahya</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;700;800&family=Noto+Sans+Tifinagh&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
+<style>
+  *{box-sizing:border-box}
+  :root{
+    /* Amazigh palette: deep blue of sky & sea, mountain green, desert sand,
+       and the red yaz (ⵣ) kept as a sparing accent */
+    --bg:#060a18; --panel:#0c1226; --panel2:#141d38; --line:#26335c;
+    --ink:#f7f3e8; --muted:#a9b3cc;
+    --amber:#f6b73c; --amber-deep:#c78d1d; --amber-ink:#261a02;
+    --green:#3cc474; --green-ink:#04240f;
+    --blue:#3d8bdb;
+    --red:#e8483f;
+    --radius:18px;
+    --display:"Baloo 2",ui-rounded,"SF Pro Rounded",system-ui,sans-serif;
+    --tifinagh:"Noto Sans Tifinagh",sans-serif;
+  }
+  html{background:var(--bg)}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font-family:ui-rounded,"SF Pro Rounded",system-ui,-apple-system,"Segoe UI",sans-serif;
+    padding-bottom:max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px));}
+  button,select,input{font:inherit}
+  button{cursor:pointer}
+  :focus-visible{outline:3px solid var(--green);outline-offset:2px}
+
+  /* ---------- stage: camera fills the whole screen ---------- */
+  .stage{position:relative;height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:hidden;
+    padding-bottom:max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px));
+    background:
+      radial-gradient(900px 520px at 18% -12%,rgba(61,139,219,.28) 0%,rgba(61,139,219,0) 60%),
+      radial-gradient(900px 560px at 85% 108%,rgba(60,196,116,.16) 0%,rgba(60,196,116,0) 60%),
+      radial-gradient(1100px 620px at 50% -10%,#16224a 0%,#0a0f22 55%,#05070f 100%)}
+  /* Amazigh flag stripe across the very top */
+  .flagstripe{position:absolute;top:0;left:0;right:0;height:4px;z-index:5;
+    background:linear-gradient(90deg,var(--blue) 0 33.4%,var(--green) 33.4% 66.7%,var(--amber) 66.7% 100%)}
+  #cam,#overlay{position:absolute;inset:0;width:100%;height:100%}
+  /* cover: the camera is the full-screen background (edges crop on tall
+     phones). Only the video is mirrored (selfie preview); the overlay
+     canvas is not — landmarks are mirrored once, in code, when drawn. */
+  #cam{object-fit:cover;transform:scaleX(-1);opacity:0;transition:opacity .6s}
+  .stage.live #cam{opacity:.97}
+  #overlay{pointer-events:none}
+  .vignette{position:absolute;inset:0;pointer-events:none;
+    background:linear-gradient(180deg,rgba(4,6,12,.5),rgba(4,6,12,0) 20%,rgba(4,6,12,0) 60%,rgba(4,6,12,.55))}
+  .glow{position:absolute;left:50%;top:42%;width:min(74vw,660px);aspect-ratio:1;transform:translate(-50%,-50%);
+    border-radius:50%;pointer-events:none;filter:blur(72px);opacity:.2;background:#2b4bd8;transition:background .5s,opacity .5s}
+  .stage.playing .glow{opacity:.4}
+  /* faint yaz watermark behind the readout while the camera is off */
+  .yaz{position:absolute;left:50%;top:44%;transform:translate(-50%,-50%);z-index:0;
+    font-family:var(--tifinagh);font-size:min(58vw,430px);line-height:1;color:rgba(232,72,63,.07);
+    pointer-events:none;user-select:none;transition:opacity .6s}
+  .stage.live .yaz{opacity:0}
+
+  .topbar{position:relative;z-index:3;display:flex;flex-wrap:wrap;gap:6px;align-items:center;
+    padding:10px clamp(10px,2.5vw,22px) 4px}
+  .brand{font-family:var(--display);font-weight:800;letter-spacing:.01em;font-size:1.06rem;margin-right:auto;
+    display:flex;align-items:baseline;gap:7px;text-shadow:0 1px 12px rgba(0,0,0,.9)}
+  .brand .yazmark{font-family:var(--tifinagh);color:var(--red);font-size:1.15em;line-height:0}
+  .brand em{font-style:normal;color:var(--amber)}
+  .brand small{color:var(--muted);font-weight:700;font-size:.78em}
+  .btn{border:1px solid var(--line);background:rgba(10,15,32,.82);color:var(--ink);
+    border-radius:999px;padding:7px 13px;font-weight:700;font-size:.87rem;min-height:38px;
+    backdrop-filter:blur(8px)}
+  .btn:hover{border-color:#3d4f85}
+  .btn.primary{background:var(--amber);border-color:var(--amber);color:var(--amber-ink)}
+  .btn.primary:hover{background:#ffc95e}
+  .btn.on{background:var(--green);border-color:var(--green);color:var(--green-ink)}
+  .btn[hidden]{display:none}
+  .btn:disabled{opacity:.55;cursor:wait}
+  label.field{display:flex;align-items:center;gap:5px;color:var(--muted);font-size:.76rem;font-weight:700;
+    text-shadow:0 1px 10px rgba(0,0,0,.9)}
+  select{background:rgba(10,15,32,.82);color:var(--ink);border:1px solid var(--line);
+    border-radius:999px;padding:6px 10px;font-weight:700;font-size:.87rem;min-height:38px;
+    backdrop-filter:blur(8px)}
+
+  .readout{position:relative;z-index:2;flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;
+    justify-content:center;text-align:center;padding:4px 14px;pointer-events:none}
+  .modebadge{font-size:.7rem;font-weight:800;letter-spacing:.22em;text-transform:uppercase;
+    color:var(--ink);background:rgba(10,15,32,.66);border:1px solid var(--line);border-radius:999px;
+    padding:4px 12px 3px;backdrop-filter:blur(6px);min-height:1.65em}
+  .modebadge b{color:var(--amber);font-weight:800}
+  .modebadge.duo b{color:var(--green)}
+  .degree{margin-top:10px;font-size:clamp(1rem,3vw,1.45rem);font-weight:800;letter-spacing:.32em;
+    color:var(--green);text-transform:uppercase;min-height:1.4em;text-shadow:0 2px 16px rgba(0,0,0,.95)}
+  .chord{font-family:var(--display);font-size:clamp(5.5rem,20vw,12.5rem);line-height:.95;font-weight:800;
+    letter-spacing:-.01em;text-shadow:0 6px 50px rgba(0,0,0,.8),0 2px 14px rgba(0,0,0,.9);transition:opacity .25s}
+  .chord.minor{opacity:.6}
+  .chord.rest{opacity:.32}
+  .quality{font-size:clamp(1rem,3vw,1.4rem);color:#dde3f0;font-weight:700;min-height:1.4em;
+    text-shadow:0 2px 14px rgba(0,0,0,.95)}
+  .notes{margin-top:9px;display:flex;gap:6px;flex-wrap:wrap;justify-content:center;min-height:32px}
+  .notes b{background:rgba(10,15,32,.8);border:1px solid var(--line);border-radius:999px;
+    padding:5px 12px;font-size:.92rem;font-weight:700;backdrop-filter:blur(6px)}
+  .notes b.root{border-color:var(--amber-deep);color:var(--amber)}
+  .status{margin:11px 0 0;color:#ccd5e8;font-weight:600;font-size:.86rem;line-height:1.45;max-width:33rem;
+    background:rgba(4,6,12,.55);border-radius:16px;padding:7px 14px;backdrop-filter:blur(8px)}
+  .status:empty{display:none}
+  .status.err{color:#ff9d97}
+
+  .meters{position:relative;z-index:2;display:flex;gap:14px;justify-content:center;align-items:center;flex-wrap:wrap;
+    width:fit-content;max-width:calc(100% - 20px);margin:8px auto 0;
+    padding:6px 14px;color:var(--muted);font-size:.7rem;font-weight:800;letter-spacing:.09em;text-transform:uppercase;
+    background:rgba(8,12,26,.66);border:1px solid rgba(38,51,92,.75);border-radius:999px;backdrop-filter:blur(8px)}
+  .meter{display:flex;align-items:center;gap:7px}
+  .bar{width:70px;height:8px;border-radius:99px;background:#1d2748;overflow:hidden}
+  .bar i{display:block;height:100%;width:0%;background:var(--amber);border-radius:99px;transition:width .08s linear}
+  .bar.grn i{background:var(--green)}
+  .hdots{display:flex;gap:5px;align-items:center}
+  .hdot{width:19px;height:19px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;
+    font-size:.58rem;letter-spacing:0;border:1px solid var(--line);color:var(--muted);background:rgba(20,29,56,.6);
+    transition:background .2s,color .2s,border-color .2s}
+  .hdot.on-a{background:var(--amber);border-color:var(--amber);color:var(--amber-ink)}
+  .hdot.on-g{background:var(--green);border-color:var(--green);color:var(--green-ink)}
+  .lowlight{color:var(--amber);display:none;align-items:center;gap:5px}
+  .lowlight.show{display:inline-flex}
+  .lowlight::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--amber);
+    box-shadow:0 0 8px var(--amber)}
+
+  /* ---------- recording ---------- */
+  .btn.recording{background:var(--red);border-color:var(--red);color:#fff}
+  .btn.recording:hover{background:#f0564c;border-color:#f0564c}
+  .btn .recdot{display:inline-block;width:9px;height:9px;border-radius:50%;background:currentColor;margin-right:6px;vertical-align:1px}
+  .btn.recording .recdot{background:#fff;animation:recpulse 1.1s ease-in-out infinite}
+  @keyframes recpulse{0%,100%{opacity:1}50%{opacity:.25}}
+  .recbar{position:relative;z-index:3;margin:8px clamp(10px,2.5vw,22px) 0;
+    background:rgba(10,15,32,.92);border:1px solid var(--line);border-radius:var(--radius);
+    padding:12px 14px;backdrop-filter:blur(10px)}
+  .recbar[hidden]{display:none}
+  .recbar.recording{border-color:#6b3038;background:rgba(34,12,14,.94)}
+  .rec-live{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .rec-dot{width:12px;height:12px;border-radius:50%;background:var(--red);flex:none;
+    box-shadow:0 0 0 0 rgba(232,72,63,.55);animation:recpulse 1.1s ease-in-out infinite}
+  .rec-live strong{letter-spacing:.14em;font-size:.82rem;text-transform:uppercase;color:#ff9d97}
+  .rec-time{font-variant-numeric:tabular-nums;font-weight:800;font-size:1.15rem;letter-spacing:.04em}
+  .rec-live .rec-hint{color:var(--muted);font-size:.86rem;font-weight:600}
+  .rec-live .btn{margin-left:auto}
+  .take-head{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:9px}
+  .take-head strong{font-family:var(--display);font-size:1rem}
+  .take-head span{color:var(--muted);font-size:.84rem;font-weight:600}
+  .take-audio{width:100%;height:42px;display:block;margin:2px 0 11px}
+  .take-actions{display:flex;gap:8px;flex-wrap:wrap}
+  .take-actions .btn{flex:1;min-width:104px}
+  .take-note{margin:9px 0 0;color:var(--muted);font-size:.8rem;line-height:1.45}
+  .take-note:empty{display:none}
+
+  /* ---------- songs / follow-along ---------- */
+  .songbar{position:relative;z-index:3;margin:8px clamp(10px,2.5vw,22px) 0;
+    background:rgba(10,15,32,.94);border:1px solid var(--line);border-radius:var(--radius);
+    padding:12px 14px;backdrop-filter:blur(10px);max-height:48dvh;overflow-y:auto}
+  .songbar[hidden]{display:none}
+  .songbar.celebrate{border-color:var(--green);box-shadow:0 0 0 2px rgba(60,196,116,.35),0 10px 34px rgba(60,196,116,.18)}
+  .songbar.complete{border-color:var(--amber)}
+  .song-head{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+  .song-head strong{font-family:var(--display);font-size:1.05rem}
+  .song-head span{color:var(--muted);font-size:.84rem;font-weight:600}
+  .song-head .btn{margin-left:auto;min-height:34px;padding:5px 11px;font-size:.82rem}
+  .song-picker{display:flex;gap:7px;flex-wrap:wrap;margin:10px 0}
+  .song-picker .chip{flex:1;min-width:118px;font-size:.86rem;padding:8px 9px}
+  .song-target{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0 10px;
+    background:rgba(246,183,60,.1);border:1px solid rgba(246,183,60,.35);border-radius:14px;padding:9px 12px}
+  .song-target .lbl{font-size:.72rem;font-weight:800;letter-spacing:.16em;text-transform:uppercase;color:var(--amber)}
+  .song-target .tchord{font-family:var(--display);font-size:1.7rem;font-weight:800;line-height:1;color:var(--amber)}
+  .song-target .troman{font-weight:800;color:var(--ink)}
+  .song-target .thint{color:var(--muted);font-size:.86rem;font-weight:600}
+  .songbar.complete .song-target{background:rgba(60,196,116,.12);border-color:rgba(60,196,116,.45)}
+  .songbar.complete .song-target .tchord{color:var(--green)}
+  .song-strip{display:flex;gap:6px;flex-wrap:wrap}
+  .s-chip{border:1px solid var(--line);background:var(--panel2);color:var(--muted);border-radius:999px;
+    padding:6px 11px;font-weight:800;font-size:.86rem;display:inline-flex;gap:6px;align-items:center}
+  .s-chip small{font-size:.72rem;font-weight:700;opacity:.85}
+  .s-chip.done{background:rgba(60,196,116,.18);border-color:rgba(60,196,116,.6);color:#bff0d2}
+  .s-chip.current{background:var(--amber);border-color:var(--amber);color:var(--amber-ink);animation:targetpulse 1.15s ease-in-out infinite}
+  @keyframes targetpulse{0%,100%{transform:scale(1)}50%{transform:scale(1.06)}}
+  .song-prog{display:flex;align-items:center;gap:10px;margin-top:10px}
+  .song-prog .track{flex:1;height:9px;border-radius:99px;background:#1d2748;overflow:hidden}
+  .song-prog .track i{display:block;height:100%;width:0%;background:linear-gradient(90deg,var(--green),var(--amber));border-radius:99px;transition:width .35s ease}
+  .song-prog .ptext{font-variant-numeric:tabular-nums;font-weight:800;font-size:.86rem;white-space:nowrap}
+  .song-feedback{margin:9px 0 0;font-weight:700;font-size:.92rem;line-height:1.45;color:#cfe9d8;min-height:1.35em}
+  .song-feedback:empty{display:none}
+  .song-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+  .song-actions[hidden]{display:none}
+  .song-actions .btn{flex:1;min-width:110px}
+  .pad.target{border-color:var(--amber);box-shadow:0 0 0 2px rgba(246,183,60,.55),0 0 18px rgba(246,183,60,.35);animation:targetpulse 1.15s ease-in-out infinite}
+  .pad.target-done{border-color:rgba(60,196,116,.7)}
+  .chord.celebrate{animation:chordpop .55s ease}
+  @keyframes chordpop{0%{transform:scale(1)}35%{transform:scale(1.07)}100%{transform:scale(1)}}
+
+  /* ---------- camera help ---------- */
+  .cam-help{position:relative;z-index:3;margin:8px clamp(10px,2.5vw,22px) 0;
+    background:rgba(30,14,16,.94);border:1px solid #6b3038;border-radius:var(--radius);
+    padding:14px 16px;backdrop-filter:blur(10px);max-height:44dvh;overflow-y:auto}
+  .cam-help[hidden]{display:none}
+  .cam-help h2{margin:0 0 6px;font-size:1.05rem;color:#ff9d97}
+  .cam-help p{margin:0 0 10px;color:var(--muted);line-height:1.55;font-size:.94rem}
+  .cam-help ol{margin:0 0 14px;padding-left:22px;color:var(--muted);line-height:1.6;font-size:.94rem}
+  .cam-help b{color:var(--ink)}
+  .cam-help .row{max-width:26rem}
+
+  /* ---------- touch deck (collapsible, starts as a slim bar) ---------- */
+  .deck{position:relative;z-index:3;margin:8px clamp(10px,2.5vw,22px) 10px;background:rgba(9,13,28,.9);
+    border:1px solid var(--line);border-radius:var(--radius);padding:8px 12px 12px;backdrop-filter:blur(10px);
+    max-height:52dvh;overflow-y:auto}
+  .deck::before{content:"";position:absolute;top:0;left:14px;right:14px;height:3px;border-radius:0 0 4px 4px;
+    background:linear-gradient(90deg,var(--blue),var(--green),var(--amber))}
+  .deck.collapsed{padding:2px 12px;overflow:hidden}
+  .deck-toggle{display:flex;align-items:center;gap:8px;width:100%;min-height:42px;
+    background:none;border:0;color:var(--ink);font-weight:800;font-size:.9rem;padding:4px 2px;text-align:left}
+  .deck-toggle .deck-hint{color:var(--muted);font-weight:600;font-size:.8rem}
+  .deck-toggle .chev{margin-left:auto;color:var(--green);font-size:1.05rem;transition:transform .25s}
+  .deck:not(.collapsed) .deck-toggle .chev{transform:rotate(180deg)}
+  .deck.collapsed .deck-body{display:none}
+  .deck-body{padding-top:4px}
+  .deck-grid{display:grid;grid-template-columns:1.5fr 1fr;gap:16px}
+  .deck h2{margin:0 0 9px;font-size:.76rem;letter-spacing:.18em;text-transform:uppercase;color:var(--muted)}
+  .pads{display:grid;grid-template-columns:repeat(7,1fr);gap:8px}
+  .pad{border:1px solid var(--line);background:var(--panel2);color:var(--ink);border-radius:14px;
+    padding:9px 2px 7px;font-weight:800;font-size:1.05rem;line-height:1.1;font-family:var(--display)}
+  .pad small{display:block;font-size:.68rem;color:var(--muted);font-weight:700;margin-top:3px;font-family:inherit}
+  .pad.active{background:var(--amber);border-color:var(--amber);color:var(--amber-ink)}
+  .pad.active small{color:#6b4d05}
+  .row{display:flex;gap:8px;flex-wrap:wrap}
+  .chip{flex:1;border:1px solid var(--line);background:var(--panel2);color:var(--ink);border-radius:999px;
+    padding:9px 10px;font-weight:800;white-space:nowrap;min-height:44px}
+  .chip.active{background:var(--green);border-color:var(--green);color:var(--green-ink)}
+  .sliders{display:grid;grid-template-columns:1fr 1fr;gap:8px 18px;margin-top:12px}
+  .sliders label{color:var(--muted);font-size:.78rem;font-weight:800;letter-spacing:.09em;text-transform:uppercase;
+    display:flex;flex-direction:column;gap:2px}
+  input[type=range]{width:100%;accent-color:var(--amber);min-height:32px}
+
+  /* ---------- guide ---------- */
+  .guide{max-width:1080px;margin:0 auto;padding:36px clamp(16px,4vw,36px) 54px}
+  .guide>h2{font-family:var(--display);font-size:clamp(1.7rem,4vw,2.4rem);margin:0 0 6px;letter-spacing:-.01em}
+  .guide>h2 .yazmark{font-family:var(--tifinagh);color:var(--red);font-size:.82em}
+  .guide>p{color:var(--muted);margin:0 0 26px;max-width:45rem;line-height:1.55}
+  .cols{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:20px;position:relative;overflow:hidden}
+  .card::before{content:"";position:absolute;top:0;left:0;right:0;height:3px;
+    background:linear-gradient(90deg,var(--amber),rgba(246,183,60,0))}
+  .card.shape::before{background:linear-gradient(90deg,var(--green),rgba(60,196,116,0))}
+  .card h3{margin:0 0 4px;font-size:1.12rem;font-family:var(--display)}
+  .card h3 span{color:var(--amber)}
+  .card.shape h3 span{color:var(--green)}
+  .card .sub{color:var(--muted);margin:0 0 16px;font-size:.92rem;line-height:1.5}
+  .g-row{display:flex;align-items:center;gap:14px;padding:9px 0;border-top:1px solid var(--line)}
+  .g-row:first-of-type{border-top:0}
+  .fingers{display:flex;gap:4px;align-items:flex-end;height:34px;flex:none;width:74px;justify-content:center}
+  .fingers i{width:9px;border-radius:99px;background:#27335c;display:block}
+  .fingers i.up{background:var(--amber)}
+  .card.shape .fingers i.up{background:var(--green)}
+  .fingers i:nth-child(1){height:20px}.fingers i:nth-child(2){height:32px}
+  .fingers i:nth-child(3){height:34px}.fingers i:nth-child(4){height:30px}.fingers i:nth-child(5){height:24px}
+  .g-row .what{font-weight:800}
+  .g-row .how{color:var(--muted);font-size:.88rem}
+  .tips{margin-top:18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:20px}
+  .tips h3{margin:0 0 10px;font-family:var(--display)}
+  .tips ul{margin:0;padding-left:20px;color:var(--muted);line-height:1.65}
+  .tips b{color:var(--ink)}
+  footer{max-width:1080px;margin:0 auto;padding:0 clamp(16px,4vw,36px) 42px;color:var(--muted);font-size:.88rem;line-height:1.6}
+  footer .yazmark{font-family:var(--tifinagh);color:var(--red)}
+
+  @media (max-width:720px){
+    .deck-grid,.cols{grid-template-columns:1fr}
+    .pads{grid-template-columns:repeat(4,1fr)}
+    .brand{font-size:.98rem}
+    .brand small{display:none}
+    .btn{padding:6px 11px;font-size:.84rem}
+    select{padding:5px 8px;font-size:.84rem}
+    .chord{font-size:clamp(5rem,26vw,7.5rem)}
+    .status{font-size:.8rem}
+    .meters{gap:10px;font-size:.64rem;padding:5px 11px}
+    .bar{width:46px}
+    .deck{max-height:56dvh}
+  }
+  @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+
+<section class="stage" id="stage">
+  <div class="flagstripe" aria-hidden="true"></div>
+  <video id="cam" autoplay playsinline muted></video>
+  <canvas id="overlay"></canvas>
+  <div class="glow" id="glow" aria-hidden="true"></div>
+  <div class="yaz" aria-hidden="true">ⵣ</div>
+  <div class="vignette" aria-hidden="true"></div>
+
+  <div class="topbar">
+    <div class="brand"><span class="yazmark" aria-hidden="true">ⵣ</span>Gesture<em>Synth</em><small>by Benyahya</small></div>
+    <label class="field">Key
+      <select id="keySel" aria-label="Key"></select>
+    </label>
+    <label class="field">Instrument
+      <select id="instSel" aria-label="Instrument">
+        <option value="warm" selected>Warm synth</option>
+        <option value="softpad">Soft pad</option>
+        <option value="piano">Piano</option>
+        <option value="guitar">Guitar pluck</option>
+        <option value="rebab">Rebab</option>
+      </select>
+    </label>
+    <button class="btn" id="recBtn" type="button" aria-pressed="false"><span class="recdot" aria-hidden="true"></span>Record</button>
+    <button class="btn" id="songsBtn" type="button" aria-pressed="false">♪ Songs</button>
+    <button class="btn" id="demoBtn" type="button">▶ I–vi–ii–V</button>
+    <button class="btn" id="touchBtn" type="button">Play by touch</button>
+    <button class="btn primary" id="camBtn" type="button">Start camera</button>
+    <button class="btn" id="stopBtn" type="button" hidden>Stop</button>
+  </div>
+
+  <div class="recbar" id="recBar" hidden>
+    <div class="rec-live" id="recLive" hidden>
+      <span class="rec-dot" aria-hidden="true"></span>
+      <strong>Recording</strong>
+      <span class="rec-time" id="recTime">0:00</span>
+      <span class="rec-hint">Capturing the synth — play your chords</span>
+      <button class="btn recording" id="recStopBtn" type="button">■ Stop</button>
+    </div>
+    <div class="take" id="takePanel" hidden>
+      <div class="take-head"><strong>Your take</strong><span id="takeMeta"></span></div>
+      <audio class="take-audio" id="takeAudio" controls preload="metadata" aria-label="Play back your recording"></audio>
+      <div class="take-actions">
+        <button class="btn primary" id="shareBtn" type="button">Share take</button>
+        <button class="btn" id="downloadBtn" type="button">Download</button>
+        <button class="btn" id="discardBtn" type="button">Discard</button>
+      </div>
+      <p class="take-note" id="takeNote"></p>
+    </div>
+  </div>
+
+  <div class="songbar" id="songBar" hidden>
+    <div class="song-head">
+      <strong id="songTitle">Songs</strong><span id="songMeta"></span>
+      <button class="btn" id="songExitBtn" type="button">Exit songs</button>
+    </div>
+    <div class="song-picker" id="songPicker" role="group" aria-label="Choose a song"></div>
+    <div class="song-target" id="songTargetBox">
+      <span class="lbl" id="songTargetLabel">Play this chord</span>
+      <span class="tchord" id="songTargetChord">—</span>
+      <span class="troman" id="songTargetRoman"></span>
+      <span class="thint" id="songTargetHint">Play it with your hands or tap it on the touch deck.</span>
+    </div>
+    <div class="song-strip" id="songStrip" aria-label="Song progression"></div>
+    <div class="song-prog">
+      <div class="track" aria-hidden="true"><i id="songProgFill"></i></div>
+      <span class="ptext" id="songProgText">0 / 8</span>
+    </div>
+    <p class="song-feedback" id="songFeedback" aria-live="polite"></p>
+    <div class="song-actions" id="songActions" hidden>
+      <button class="btn primary" id="songRestartBtn" type="button">↻ Play it again</button>
+      <button class="btn" id="songNextBtn" type="button">Next song →</button>
+    </div>
+  </div>
+
+  <div class="readout">
+    <div class="modebadge" id="modeBadge">One hand plays · two shape it</div>
+    <div class="degree" id="degreeEl">—</div>
+    <div class="chord rest" id="chordEl">♪</div>
+    <div class="quality" id="qualityEl">Warm chords, played by hand</div>
+    <div class="notes" id="notesEl"></div>
+    <p class="status" id="statusEl">Start the camera and raise a hand — one hand plays chords, add the second to shape them. No camera? Play by touch below.</p>
+  </div>
+
+  <div class="meters" aria-hidden="true">
+    <span class="hdots"><span class="hdot" id="dotChord">L</span><span class="hdot" id="dotShape">R</span></span>
+    <span class="meter">Volume <span class="bar"><i id="volBar"></i></span><span id="volPct">0%</span></span>
+    <span class="meter">Filter <span class="bar grn"><i id="fltBar"></i></span><span id="fltPct">0%</span></span>
+    <span class="lowlight" id="lowLight">Low light · boost on</span>
+  </div>
+
+  <div class="cam-help" id="camHelp" hidden role="alert">
+    <h2 id="camHelpTitle">Camera didn't start</h2>
+    <p id="camHelpWhy"></p>
+    <ol id="camHelpSteps"></ol>
+    <div class="row">
+      <button class="btn primary" id="camRetryBtn" type="button">Try camera again</button>
+      <button class="btn" id="camTouchBtn" type="button">Play by touch instead</button>
+    </div>
+  </div>
+
+  <div class="deck collapsed" id="deck">
+    <button class="deck-toggle" id="deckToggle" type="button" aria-expanded="false" aria-controls="deckBody">
+      <span>Touch deck</span><span class="deck-hint" id="deckHint">chords by tap — tap to open</span><span class="chev" aria-hidden="true">▾</span>
+    </button>
+    <div class="deck-body" id="deckBody">
+    <div class="deck-grid">
+      <div>
+        <h2>Left / solo hand · chord degree</h2>
+        <div class="pads" id="pads"></div>
+        <div class="row" style="margin-top:8px">
+          <button class="chip active" id="majorBtn" type="button">Major · tilt in</button>
+          <button class="chip" id="minorBtn" type="button">Minor · tilt out</button>
+          <button class="chip" id="restBtn" type="button">Rest ✊</button>
+        </div>
+      </div>
+      <div>
+        <h2>Right hand · shape (optional)</h2>
+        <div class="row" id="qualityRow"></div>
+        <div class="row" style="margin-top:8px">
+          <button class="chip" id="octBtn" type="button" aria-pressed="false">Thumb out · −8ve</button>
+        </div>
+        <div class="sliders">
+          <label>Volume · hand height
+            <input type="range" id="volSlider" min="0" max="100" value="75">
+          </label>
+          <label>Filter · wrist tilt
+            <input type="range" id="fltSlider" min="-100" max="100" value="0">
+          </label>
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+</section>
+
+<section class="guide">
+  <h2>How to play <span class="yazmark" aria-hidden="true">ⵣ</span></h2>
+  <p>One hand is enough: fingers pick the chord, wrist tilt flips major/minor, hand height is
+     volume. Add your second hand on the right to shape the voicing — 7ths, inversions, octave,
+     filter. Close a fist to rest. A new shape takes over after you hold it for a beat, so passing
+     through other shapes on the way won't blip.</p>
+  <div class="cols">
+    <div class="card">
+      <h3><span>Left</span> hand — the chord</h3>
+      <p class="sub">Fingers pick the degree in the key. Tilt the wrist inward for major, outward for minor. On its own, this hand plays the whole chord.</p>
+      <div id="leftGuide"></div>
+    </div>
+    <div class="card shape">
+      <h3><span>Right</span> hand — the shape</h3>
+      <p class="sub">Add this hand to shape the chord: fingers pick the voicing, thumb out drops an octave, height is volume, wrist tilt sweeps the filter.</p>
+      <div id="rightGuide"></div>
+    </div>
+  </div>
+  <div class="tips">
+    <h3>Getting a clean read</h3>
+    <ul>
+      <li><b>Palms to the camera,</b> fingers spread, hands toward the middle of the screen — the camera fills the display and the edges crop, so a hand pushed to the side can fall out of view and read as silence, not a wrong chord.</li>
+      <li><b>Dim room?</b> The page measures the light and brightens the feed automatically — watch for the “Low light · boost on” badge. Facing a lamp or window still helps it find both hands.</li>
+      <li><b>Raise your hand</b> for volume — higher in the frame is louder, lower is softer.</li>
+      <li><b>Five instruments</b> in the top bar: the warm synth and soft pad sustain while you hold a chord; piano, guitar and rebab strike fresh notes each time the chord changes — and the rebab rings with the nasal resonance of the Moroccan original.</li>
+      <li><b>Record a take:</b> tap <b>Record</b> in the top bar, play, then tap <b>Stop</b>. Your performance is captured from the synth itself — whichever instrument is selected, from hands, touch or demo — ready to play back, share or download as an audio file.</li>
+      <li><b>Songs mode:</b> tap <b>♪ Songs</b> in the top bar, pick <b>Close to You</b>, <b>Let It Be</b> or <b>Stand By Me</b>, then play the highlighted chord — with your hands or the touch deck, on any instrument. The right chord celebrates and advances to the next one, and the strip and progress bar track you through the song. Change the <b>Key</b> and the whole song transposes with it. You can record a follow-along performance with <b>Record</b> just like free play.</li>
+      <li>Try <b>I → vi → ii → V</b> — the classic doo-wop loop: 1 finger tilted in, index+pinky tilted out, 2 fingers tilted out, 5 fingers tilted in — one hand can play the whole loop.</li>
+      <li>Everything runs on your device: the camera feed never leaves this page, and no microphone is used.</li>
+    </ul>
+  </div>
+</section>
+
+<footer>
+  <b>GestureSynth by Benyahya</b> <span class="yazmark" aria-hidden="true">ⵣ</span> — a hand-gesture chord instrument:
+  one hand harmony, a second hand for voicing and expression.
+</footer>
+
+<script>
+(function(){
+"use strict";
+var $=function(id){return document.getElementById(id)};
+var stage=$("stage"),video=$("cam"),canvas=$("overlay"),ctx2d=canvas.getContext("2d");
+var chordEl=$("chordEl"),degreeEl=$("degreeEl"),qualityEl=$("qualityEl"),notesEl=$("notesEl"),
+    statusEl=$("statusEl"),glow=$("glow"),modeBadge=$("modeBadge");
+
+/* ---------------- music model ---------------- */
+var NOTE_NAMES=["C","C♯","D","D♯","E","F","F♯","G","G♯","A","A♯","B"];
+var KEYS=[["C",0],["D♭",1],["D",2],["E♭",3],["E",4],["F",5],["G♭",6],["G",7],["A♭",8],["A",9],["B♭",10],["B",11]];
+var ROMAN=["I","II","III","IV","V","VI","VII"];
+var DEGREE_SEMIS=[0,2,4,5,7,9,11];
+var QUALITIES=[
+  {n:1,label:"Triad",  major:"Major",        minor:"Minor"},
+  {n:2,label:"1st inv",major:"1st inversion",minor:"1st inversion"},
+  {n:3,label:"7th",    major:"Major 7th",    minor:"Minor 7th"},
+  {n:4,label:"Dom 7",  major:"Dominant 7th", minor:"Diminished 7th"}
+];
+
+var state={
+  keyPc:9,            /* default key: A */
+  degree:0,           /* 0 = rest, 1..7 */
+  minor:false,
+  quality:1,          /* 1..4 */
+  octaveDown:false,
+  instrument:"warm",  /* warm | softpad | piano | guitar | rebab */
+  volume:0.75,        /* 0..1 */
+  filter:0,           /* -1..1 */
+  sounding:false
+};
+var mode="idle";      /* idle | touch | camera | demo */
+var playStyle="—";    /* SOLO | DUO | SHAPE — camera sub-mode, for the badge */
+
+/* ---------------- songs / follow-along ----------------
+   Each step is a degree + major/minor in the selected key. Quality
+   (7ths, inversions, octave) is free — any voicing of the right chord
+   counts, so hands, touch deck and every instrument all qualify. */
+var SONGS=[
+  {title:"Close to You",meta:"Carpenters style · I – vi – ii – V in the key of ",
+   steps:[{d:1,m:false},{d:6,m:true},{d:2,m:true},{d:5,m:false},
+          {d:1,m:false},{d:6,m:true},{d:2,m:true},{d:5,m:false}]},
+  {title:"Let It Be",meta:"Beatles style · I – V – vi – IV in the key of ",
+   steps:[{d:1,m:false},{d:5,m:false},{d:6,m:true},{d:4,m:false},
+          {d:1,m:false},{d:5,m:false},{d:6,m:true},{d:4,m:false}]},
+  {title:"Stand By Me",meta:"Ben E. King style · I – vi – IV – V in the key of ",
+   steps:[{d:1,m:false},{d:6,m:true},{d:4,m:false},{d:5,m:false},
+          {d:1,m:false},{d:6,m:true},{d:4,m:false},{d:5,m:false}]}
+];
+var songActive=false,songIdx=0,songStep=0,songDone=false,songCooldownUntil=0,songCelebTimer=null;
+function rootMidiFor(deg){
+  var base=57+((state.keyPc-9+12)%12);
+  if(base>63)base-=12;
+  if(deg===7)return base-1;
+  return base+DEGREE_SEMIS[deg-1];
+}
+function songChordName(step){
+  var r=rootMidiFor(step.d);
+  return NOTE_NAMES[((r%12)+12)%12]+(step.m?"m":"");
+}
+function songRoman(step){
+  var r=ROMAN[step.d-1];
+  return step.m?r.toLowerCase():r;
+}
+function songTarget(){return SONGS[songIdx].steps[songStep]||null}
+
+function rootMidi(){
+  var base=57+((state.keyPc-9+12)%12);       /* A3 = 57 anchor */
+  if(base>63)base-=12;
+  if(state.degree===7)return base-1;          /* VII sits just under the tonic */
+  return base+DEGREE_SEMIS[state.degree-1];
+}
+function chordMidis(){
+  var r=rootMidi(), third=state.minor?3:4, notes;
+  if(state.quality===1)notes=[r,r+third,r+7,r+12];
+  else if(state.quality===2)notes=[r+third,r+7,r+12,r+third+12];
+  else if(state.quality===3)notes=[r,r+third,r+7,r+(state.minor?10:11)];
+  else notes=state.minor?[r,r+3,r+6,r+9]:[r,r+4,r+7,r+10];
+  if(state.octaveDown)notes=notes.map(function(m){return m-12});
+  return notes;
+}
+function chordName(){
+  var r=rootMidi(), name=NOTE_NAMES[((r%12)+12)%12];
+  if(state.quality===4&&state.minor)return name+"dim7";
+  name+=state.minor?"m":"";
+  if(state.quality===3)name+=state.minor?"7":"maj7";
+  else if(state.quality===4)name+="7";
+  else if(state.quality===2){
+    var bass=NOTE_NAMES[(((r+(state.minor?3:4))%12)+12)%12];
+    name+="/"+bass;
+  }
+  return name;
+}
+function noteName(m){return NOTE_NAMES[((m%12)+12)%12]+(Math.floor(m/12)-1)}
+
+/* ---------------- audio engine: a warm analog-style pad ----------------
+   Each note gets a detuned oscillator pair with a slow chorus LFO, a gentle
+   stereo spread, a sub sine under the root, a soft-clip drive stage for
+   warmth, and a generated-impulse reverb whose top end is rolled off so it
+   sits warm rather than bright. */
+var AC=null,filterNode=null,pluckFilter=null,master=null,voices=[],subOsc=null,subGain=null,compNode=null,recTap=null,recMute=null;
+var lastPluckSig=null,guitarCache={},noiseBuf=null;
+/* sustained voices share the persistent oscillator bank, each with its own
+   character; the plucked voices (piano, guitar, rebab) are struck fresh on
+   every chord change instead — see triggerPluck below */
+var SUSTAIN_PROFILES={
+  warm:   {wave:"sawtooth",detune:8,voice:0.15,sub:0.11,attack:0.07,release:0.11,master:0.5},
+  softpad:{wave:"triangle",detune:4,voice:0.13,sub:0.05,attack:0.22,release:0.30,master:0.42}
+};
+function isPluck(){
+  return state.instrument==="piano"||state.instrument==="guitar"||state.instrument==="rebab";
+}
+function initAudio(){
+  if(AC){if(AC.state==="suspended")AC.resume();return}
+  var Ctx=window.AudioContext||window.webkitAudioContext;
+  AC=new Ctx();
+  var comp=AC.createDynamicsCompressor();
+  comp.threshold.value=-18;comp.ratio.value=6;comp.attack.value=0.008;comp.release.value=0.24;
+  comp.connect(AC.destination);
+  compNode=comp;
+  /* recording tap: a processor node siphons copies of the post-compressor
+     mix (dry + reverb) into PCM buffers while a take is running. Its own
+     output is muted — it only listens, so the live sound keeps playing
+     through the speakers exactly as before. Capturing the samples
+     directly (instead of handing a stream to MediaRecorder) is what makes
+     recording work on phones: there, MediaRecorder reroutes output away
+     from the speaker while it runs (the app goes quiet) and records a
+     WebAudio stream as silence (the take is empty). */
+  try{
+    recTap=AC.createScriptProcessor(4096,2,2);
+    recMute=AC.createGain();recMute.gain.value=0;
+    recTap.connect(recMute);recMute.connect(AC.destination);
+    recTap.onaudioprocess=function(ev){
+      if(!capturing)return;
+      var ib=ev.inputBuffer;
+      var l=ib.getChannelData(0);
+      var r=ib.numberOfChannels>1?ib.getChannelData(1):l;
+      recChunksL.push(new Float32Array(l));
+      recChunksR.push(new Float32Array(r));
+      recLen+=l.length;
+    };
+  }catch(e){recTap=null}
+  master=AC.createGain();master.gain.value=0;
+
+  /* soft-clip warmth stage */
+  var drive=AC.createWaveShaper();
+  var curve=new Float32Array(512);
+  for(var ci=0;ci<512;ci++){
+    var x=ci/256-1;
+    curve[ci]=Math.tanh(1.7*x)/Math.tanh(1.7);
+  }
+  drive.curve=curve;drive.oversample="2x";
+  drive.connect(master);
+
+  /* warm reverb: generated impulse, highs rolled off in the wet path */
+  var verb=AC.createConvolver(),len=Math.floor(AC.sampleRate*2.1),
+      imp=AC.createBuffer(2,len,AC.sampleRate);
+  for(var ch=0;ch<2;ch++){var d=imp.getChannelData(ch);
+    for(var i=0;i<len;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/len,2.4);}
+  verb.buffer=imp;
+  var wetLP=AC.createBiquadFilter();wetLP.type="lowpass";wetLP.frequency.value=2400;
+  var wet=AC.createGain();wet.gain.value=0.24;
+  master.connect(verb);verb.connect(wetLP);wetLP.connect(wet);wet.connect(comp);
+  master.connect(comp);
+
+  filterNode=AC.createBiquadFilter();
+  filterNode.type="lowpass";filterNode.frequency.value=1200;filterNode.Q.value=0.7;
+  filterNode.connect(drive);
+
+  /* plucked instruments get their own brighter bus into the same warmth
+     stage, so a struck chord can ring out and decay on its own */
+  pluckFilter=AC.createBiquadFilter();
+  pluckFilter.type="lowpass";pluckFilter.frequency.value=3400;
+  pluckFilter.connect(drive);
+
+  noiseBuf=AC.createBuffer(1,Math.floor(AC.sampleRate*0.15),AC.sampleRate);
+  var nd=noiseBuf.getChannelData(0);
+  for(var ni=0;ni<nd.length;ni++)nd[ni]=Math.random()*2-1;
+
+  /* slow chorus LFO sweeping the detune of every second oscillator */
+  var lfo=AC.createOscillator(),lfoGain=AC.createGain();
+  lfo.type="sine";lfo.frequency.value=0.14;lfoGain.gain.value=3.5;
+  lfo.connect(lfoGain);lfo.start();
+
+  var prof0=SUSTAIN_PROFILES[state.instrument]||SUSTAIN_PROFILES.warm;
+  var pans=[-0.28,-0.09,0.09,0.28];
+  for(var v=0;v<4;v++){
+    var osc=AC.createOscillator(),det=AC.createOscillator(),
+        g=AC.createGain(),dg=AC.createGain(),out=g;
+    osc.type=prof0.wave;osc.frequency.value=220;
+    det.type=prof0.wave;det.frequency.value=220;det.detune.value=prof0.detune;
+    lfoGain.connect(det.detune);
+    g.gain.value=0;dg.gain.value=0.5;
+    if(AC.createStereoPanner){
+      var pan=AC.createStereoPanner();pan.pan.value=pans[v];
+      g.connect(pan);pan.connect(filterNode);
+    }else{
+      g.connect(filterNode);
+    }
+    osc.connect(g);det.connect(dg);dg.connect(g);
+    osc.start();det.start();
+    voices.push({osc:osc,det:det,gain:g});
+  }
+  subOsc=AC.createOscillator();subGain=AC.createGain();
+  subOsc.type="sine";subOsc.frequency.value=110;subGain.gain.value=0;
+  subOsc.connect(subGain);subGain.connect(filterNode);subOsc.start();
+}
+function freq(m){return 440*Math.pow(2,(m-69)/12)}
+function applyAudio(){
+  if(!AC)return;
+  var t=AC.currentTime;
+  var on=state.sounding&&state.degree>0;
+  var cutoff=1200*Math.pow(2,state.filter*2.05);       /* ~290Hz .. ~5kHz */
+  filterNode.frequency.setTargetAtTime(cutoff,t,0.04);
+  filterNode.Q.setTargetAtTime(0.7+Math.max(0,state.filter)*3.6,t,0.04);
+  pluckFilter.frequency.setTargetAtTime(Math.min(9000,cutoff*2.4),t,0.04);
+
+  if(isPluck()){
+    /* struck instruments: keep the gate open at hand volume and let each
+       chord ring and decay naturally; a new chord strikes a fresh set */
+    master.gain.setTargetAtTime(Math.pow(state.volume,1.4)*0.55,t,0.05);
+    voices.forEach(function(v){v.gain.gain.setTargetAtTime(0,t,0.05)});
+    subGain.gain.setTargetAtTime(0,t,0.05);
+    if(on){
+      var pnotes=chordMidis(),sig=pnotes.join(",");
+      if(sig!==lastPluckSig){lastPluckSig=sig;triggerPluck(pnotes)}
+    }else lastPluckSig=null;
+    return;
+  }
+
+  var prof=SUSTAIN_PROFILES[state.instrument]||SUSTAIN_PROFILES.warm;
+  /* slow swell in, gentle fall out — the pad breathes instead of clicking */
+  master.gain.setTargetAtTime(on?Math.pow(state.volume,1.4)*prof.master:0,t,on?0.09:0.14);
+  if(on){
+    var notes=chordMidis();
+    voices.forEach(function(v,i){
+      var f=freq(notes[i]);
+      v.osc.frequency.setTargetAtTime(f,t,0.05);
+      v.det.frequency.setTargetAtTime(f,t,0.05);
+      v.gain.gain.setTargetAtTime(prof.voice,t,prof.attack);
+    });
+    subOsc.frequency.setTargetAtTime(freq(notes[0]-12),t,0.05);
+    subGain.gain.setTargetAtTime(prof.sub,t,prof.attack);
+  }else{
+    voices.forEach(function(v){v.gain.gain.setTargetAtTime(0,t,prof.release)});
+    subGain.gain.setTargetAtTime(0,t,prof.release);
+  }
+}
+
+/* ---------------- plucked instruments: struck per chord ---------------- */
+function triggerPluck(notes){
+  if(state.instrument==="piano")triggerPiano(notes);
+  else if(state.instrument==="guitar")triggerGuitar(notes);
+  else if(state.instrument==="rebab")triggerRebab(notes);
+}
+function triggerPiano(notes){
+  var t0=AC.currentTime;
+  notes.forEach(function(m,i){
+    var f=freq(m),t=t0+i*0.012;
+    var g=AC.createGain();g.connect(pluckFilter);
+    var peak=i===0?0.24:0.2;
+    g.gain.setValueAtTime(0,t);
+    g.gain.linearRampToValueAtTime(peak,t+0.006);
+    g.gain.exponentialRampToValueAtTime(0.0008,t+2.4);
+    [[1,"triangle",0.9],[2,"sine",0.34],[3,"sine",0.12]].forEach(function(h){
+      var o=AC.createOscillator(),hg=AC.createGain();
+      o.type=h[1];o.frequency.value=f*h[0];hg.gain.value=h[2];
+      o.connect(hg);hg.connect(g);
+      o.start(t);o.stop(t+2.6);
+    });
+  });
+}
+function guitarBuffer(m){
+  if(guitarCache[m])return guitarCache[m];
+  /* Karplus-Strong: a noise burst recirculating through a short delay is a
+     convincing plucked string, computed once per pitch and cached */
+  var sr=AC.sampleRate,len=Math.floor(sr*1.8);
+  var buf=AC.createBuffer(1,len,sr),d=buf.getChannelData(0);
+  var N=Math.max(2,Math.round(sr/freq(m))),ring=[],idx=0;
+  for(var i=0;i<N;i++)ring.push(Math.random()*2-1);
+  for(var j=0;j<len;j++){
+    var cur=ring[idx];
+    ring[idx]=0.996*0.5*(cur+ring[(idx+1)%N]);
+    d[j]=cur;idx=(idx+1)%N;
+  }
+  guitarCache[m]=buf;return buf;
+}
+function triggerGuitar(notes){
+  var t0=AC.currentTime;
+  notes.forEach(function(m,i){
+    var src=AC.createBufferSource();src.buffer=guitarBuffer(m);
+    var g=AC.createGain();g.gain.value=i===0?0.55:0.46;
+    src.connect(g);g.connect(pluckFilter);
+    src.start(t0+i*0.02);   /* a light strum across the strings */
+  });
+}
+function triggerRebab(notes){
+  /* Moroccan rebab: a bright plucked string with a nasal, resonant body —
+     sawtooth through a sharp formant peak, a snap of bow noise on the
+     attack, and vibrato that creeps in as the note rings */
+  var t0=AC.currentTime;
+  notes.forEach(function(m,i){
+    var f=freq(m),t=t0+i*0.03;
+    var g=AC.createGain();g.connect(pluckFilter);
+    var peak=i===0?0.17:0.13;
+    g.gain.setValueAtTime(0,t);
+    g.gain.linearRampToValueAtTime(peak,t+0.015);
+    g.gain.exponentialRampToValueAtTime(peak*0.35,t+0.35);
+    g.gain.exponentialRampToValueAtTime(0.0008,t+1.5);
+    var osc=AC.createOscillator();osc.type="sawtooth";osc.frequency.value=f;
+    var bp=AC.createBiquadFilter();bp.type="bandpass";bp.Q.value=5;
+    bp.frequency.value=Math.min(2600,Math.max(700,f*5));
+    var bpGain=AC.createGain();bpGain.gain.value=0.95;
+    var direct=AC.createGain();direct.gain.value=0.45;
+    osc.connect(bp);bp.connect(bpGain);bpGain.connect(g);
+    osc.connect(direct);direct.connect(g);
+    var lfo=AC.createOscillator();lfo.frequency.value=5.6;
+    var lg=AC.createGain();
+    lg.gain.setValueAtTime(0,t);
+    lg.gain.linearRampToValueAtTime(5,t+0.4);
+    lfo.connect(lg);lg.connect(osc.detune);
+    var nz=AC.createBufferSource();nz.buffer=noiseBuf;
+    var nf=AC.createBiquadFilter();nf.type="bandpass";nf.frequency.value=1800;nf.Q.value=1.2;
+    var ng=AC.createGain();
+    ng.gain.setValueAtTime(0.12,t);
+    ng.gain.exponentialRampToValueAtTime(0.001,t+0.08);
+    nz.connect(nf);nf.connect(ng);ng.connect(g);
+    osc.start(t);osc.stop(t+1.6);
+    lfo.start(t);lfo.stop(t+1.6);
+    nz.start(t);nz.stop(t+0.12);
+  });
+}
+
+/* ---------------- recording & share ----------------
+   Captures the synth bus itself (not the microphone): initAudio taps the
+   post-compressor mix with a processor node that copies the actual PCM
+   samples into buffers while recording; stopping encodes them as a WAV
+   file. Works for hands, touch deck and demo, on every instrument,
+   because they all play through the same master chain — and because no
+   recorder ever takes over the phone's audio session, you keep hearing
+   yourself play while the take is being captured. */
+var capturing=false,recChunksL=[],recChunksR=[],recLen=0,recStartAt=0,recTimer=null,
+    recBlob=null,recUrl=null,recMime="audio/wav",recSecs=0,recInstLabel="",recKeyLabel="";
+var INST_LABELS={warm:"Warm synth",softpad:"Soft pad",piano:"Piano",guitar:"Guitar pluck",rebab:"Rebab"};
+function fmtRecTime(totalSec){
+  totalSec=Math.max(0,Math.floor(totalSec));
+  var m=Math.floor(totalSec/60),s=totalSec%60;
+  return m+":"+(s<10?"0":"")+s;
+}
+function recExt(mime){
+  if(mime.indexOf("wav")>=0)return "wav";
+  if(mime.indexOf("mp4")>=0)return "m4a";
+  if(mime.indexOf("ogg")>=0)return "ogg";
+  return "webm";
+}
+function encodeWav(){
+  /* interleave the captured stereo buffers into a 16-bit PCM WAV */
+  var sr=AC.sampleRate,len=recLen;
+  var buf=new ArrayBuffer(44+len*4),v=new DataView(buf);
+  function ws(off,s){for(var i=0;i<s.length;i++)v.setUint8(off+i,s.charCodeAt(i))}
+  ws(0,"RIFF");v.setUint32(4,36+len*4,true);ws(8,"WAVE");ws(12,"fmt ");
+  v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,2,true);
+  v.setUint32(24,sr,true);v.setUint32(28,sr*4,true);v.setUint16(32,4,true);v.setUint16(34,16,true);
+  ws(36,"data");v.setUint32(40,len*4,true);
+  var off=44;
+  for(var c=0;c<recChunksL.length;c++){
+    var L=recChunksL[c],R=recChunksR[c];
+    for(var i=0;i<L.length;i++){
+      var s1=Math.max(-1,Math.min(1,L[i]));
+      v.setInt16(off,s1<0?s1*0x8000:s1*0x7FFF,true);off+=2;
+      var s2=Math.max(-1,Math.min(1,R[i]));
+      v.setInt16(off,s2<0?s2*0x8000:s2*0x7FFF,true);off+=2;
+    }
+  }
+  return new Blob([buf],{type:"audio/wav"});
+}
+function recFilename(){
+  var d=new Date(),pad=function(n){return (n<10?"0":"")+n};
+  return "gesturesynth-take-"+d.getFullYear()+pad(d.getMonth()+1)+pad(d.getDate())+
+    "-"+pad(d.getHours())+pad(d.getMinutes())+pad(d.getSeconds())+"."+recExt(recMime);
+}
+function isRecording(){return capturing}
+function updateRecTimer(){
+  if(!recStartAt)return;
+  $("recTime").textContent=fmtRecTime((Date.now()-recStartAt)/1000);
+  var btn=$("recBtn");
+  if(isRecording())btn.innerHTML='<span class="recdot" aria-hidden="true"></span>Stop · '+fmtRecTime((Date.now()-recStartAt)/1000);
+}
+function clearTake(){
+  if(recUrl){try{URL.revokeObjectURL(recUrl)}catch(e){} recUrl=null}
+  recBlob=null;recSecs=0;
+  var au=$("takeAudio");
+  try{au.pause()}catch(e){}
+  au.removeAttribute("src");au.load();
+  $("takePanel").hidden=true;
+  if(!isRecording())$("recBar").hidden=true;
+}
+function startRecording(){
+  if(isRecording())return;
+  initAudio();
+  if(!AC||!recTap){
+    setStatus("Recording isn't supported in this view — your playing still works, but this browser can't capture the audio.",true);
+    return;
+  }
+  if(AC.state==="suspended")AC.resume();
+  clearTake();
+  recMime="audio/wav";
+  recChunksL=[];recChunksR=[];recLen=0;
+  recInstLabel=INST_LABELS[state.instrument]||"Warm synth";
+  recKeyLabel=keyLabel();
+  /* start siphoning the mix into the capture buffers; the speakers keep
+     playing the same mix untouched, so you hear yourself while recording */
+  try{compNode.connect(recTap)}catch(e){}
+  capturing=true;
+  recStartAt=Date.now();
+  $("recTime").textContent="0:00";
+  $("takePanel").hidden=true;
+  $("recLive").hidden=false;
+  $("recBar").hidden=false;
+  $("recBar").classList.add("recording");
+  var btn2=$("recBtn");
+  btn2.classList.add("recording");btn2.setAttribute("aria-pressed","true");
+  btn2.innerHTML='<span class="recdot" aria-hidden="true"></span>Stop · 0:00';
+  if(recTimer)clearInterval(recTimer);
+  recTimer=setInterval(updateRecTimer,250);
+  setStatus("Recording — play your chords. Tap Stop when you're done to preview the take.");
+}
+function stopRecording(){
+  if(!isRecording())return;
+  capturing=false;
+  try{compNode.disconnect(recTap)}catch(e){}
+  if(recTimer){clearInterval(recTimer);recTimer=null}
+  recSecs=Math.max(1,Math.round(recLen/AC.sampleRate));
+  recBlob=encodeWav();
+  recChunksL=[];recChunksR=[];recLen=0;
+  recUrl=URL.createObjectURL(recBlob);
+  var au=$("takeAudio");au.src=recUrl;
+  var endInst=INST_LABELS[state.instrument]||recInstLabel;
+  var instText=endInst!==recInstLabel?(recInstLabel+" → "+endInst):recInstLabel;
+  $("takeMeta").textContent=fmtRecTime(recSecs)+" · "+instText+" · key of "+recKeyLabel;
+  $("takeNote").textContent="";
+  $("recLive").hidden=true;
+  $("takePanel").hidden=false;
+  $("recBar").hidden=false;
+  $("recBar").classList.remove("recording");
+  var btn=$("recBtn");
+  btn.classList.remove("recording");btn.setAttribute("aria-pressed","false");
+  btn.innerHTML='<span class="recdot" aria-hidden="true"></span>Record';
+  recStartAt=0;
+  setStatus("Take recorded — press play to preview it, then share or download it below.");
+}
+function downloadTake(){
+  if(!recBlob)return;
+  var a=document.createElement("a");
+  a.href=recUrl;a.download=recFilename();
+  document.body.appendChild(a);a.click();
+  setTimeout(function(){a.remove()},400);
+  $("takeNote").textContent="Saved as "+a.download+" — find it in your downloads.";
+}
+function shareTake(){
+  if(!recBlob)return;
+  var fname=recFilename();
+  var file=null;
+  try{file=new File([recBlob],fname,{type:recBlob.type||"audio/wav"})}catch(e){file=null}
+  var shareData=file?{files:[file],title:"GestureSynth take",text:"A chord performance played by hand on GestureSynth by Benyahya."}:
+    {title:"GestureSynth take",text:"A chord performance played by hand on GestureSynth by Benyahya."};
+  if(file&&navigator.canShare){
+    try{
+      if(!navigator.canShare(shareData))file=null;
+    }catch(e){file=null}
+  }
+  if(file&&navigator.share&&navigator.canShare){
+    navigator.share(shareData).then(function(){
+      $("takeNote").textContent="Shared — nice one.";
+    }).catch(function(err){
+      if(err&&err.name==="AbortError")return; /* user closed the share sheet */
+      downloadTake();
+    });
+    return;
+  }
+  /* Web Share can't send files here: download is the fallback, so the
+     take itself always reaches the listener as an audio file */
+  downloadTake();
+}
+$("recBtn").addEventListener("click",function(){
+  if(isRecording())stopRecording();else startRecording();
+});
+$("recStopBtn").addEventListener("click",stopRecording);
+$("shareBtn").addEventListener("click",shareTake);
+$("downloadBtn").addEventListener("click",downloadTake);
+$("discardBtn").addEventListener("click",function(){
+  clearTake();
+  setStatus("Take discarded. Tap Record whenever you're ready for another one.");
+});
+
+/* ---------------- rendering ---------------- */
+var GLOW_COLORS=["#2b4bd8","#d84b7a","#2fbf8f","#d8a83b","#7a4bd8","#2f8fd8","#d86a3b"];
+function renderSongs(){
+  var bar=$("songBar");if(!bar)return;
+  bar.hidden=!songActive;
+  $("songsBtn").classList.toggle("on",songActive);
+  $("songsBtn").setAttribute("aria-pressed",String(songActive));
+  if(!songActive)return;
+  var song=SONGS[songIdx];
+  $("songTitle").textContent=song.title;
+  $("songMeta").textContent=song.meta+keyLabel();
+  /* picker */
+  var picker=$("songPicker");
+  if(picker.children.length!==SONGS.length){
+    picker.innerHTML="";
+    SONGS.forEach(function(s,i){
+      var b=document.createElement("button");
+      b.type="button";b.className="chip";b.textContent=s.title;
+      b.addEventListener("click",function(){selectSong(i)});
+      picker.appendChild(b);
+    });
+  }
+  Array.prototype.forEach.call(picker.children,function(b,i){
+    b.classList.toggle("active",i===songIdx);
+  });
+  var total=song.steps.length;
+  var target=songTarget();
+  bar.classList.toggle("complete",songDone);
+  if(songDone){
+    $("songTargetLabel").textContent="Song complete";
+    $("songTargetChord").textContent="♪";
+    $("songTargetRoman").textContent="";
+    $("songTargetHint").textContent="You played the whole progression in "+keyLabel()+". Play it again or try the next song.";
+  }else if(target){
+    $("songTargetLabel").textContent="Play this chord";
+    $("songTargetChord").textContent=songChordName(target);
+    $("songTargetRoman").textContent=songRoman(target)+" · chord "+(songStep+1)+" of "+total;
+    $("songTargetHint").textContent=target.m?
+      "Minor chord — tilt out on the chord hand, or tap the pad with Minor on.":
+      "Major chord — tilt in on the chord hand, or tap the pad with Major on.";
+  }
+  $("songStrip").innerHTML=song.steps.map(function(st,i){
+    var cls=i<songStep||songDone?"done":(i===songStep?"current":"");
+    var mark=(i<songStep||songDone)?"✓ ":"";
+    return '<span class="s-chip '+cls+'">'+mark+songChordName(st)+"<small>"+songRoman(st)+"</small></span>";
+  }).join("");
+  var doneCount=songDone?total:songStep;
+  $("songProgFill").style.width=(total?Math.round(doneCount/total*100):0)+"%";
+  $("songProgText").textContent=doneCount+" / "+total+(songDone?" · complete":"");
+  $("songActions").hidden=!songDone;
+}
+function celebrateSong(msg){
+  $("songFeedback").textContent=msg;
+  var bar=$("songBar");
+  bar.classList.add("celebrate");
+  chordEl.classList.remove("celebrate");void chordEl.offsetWidth;chordEl.classList.add("celebrate");
+  if(songCelebTimer)clearTimeout(songCelebTimer);
+  songCelebTimer=setTimeout(function(){bar.classList.remove("celebrate");chordEl.classList.remove("celebrate")},650);
+}
+function checkSongProgress(){
+  if(!songActive||songDone)return;
+  if(demoTimer)return; /* the demo doesn't play the song for you */
+  var target=songTarget();if(!target)return;
+  if(!state.sounding||state.degree===0)return;
+  if(state.degree!==target.d||state.minor!==target.m)return;
+  var now=Date.now();
+  if(now<songCooldownUntil)return;
+  songCooldownUntil=now+750;
+  var played=songChordName(target),total=SONGS[songIdx].steps.length;
+  songStep++;
+  if(songStep>=total){
+    songDone=true;
+    celebrateSong("♪ Song complete — you played “"+SONGS[songIdx].title+"” all the way through in "+keyLabel()+"!");
+    setStatus("Song complete! You played “"+SONGS[songIdx].title+"” in "+keyLabel()+". Play it again, pick the next song, or keep jamming.");
+  }else{
+    var next=songTarget();
+    celebrateSong("✓ Nice — that's "+played+"! Next: "+songChordName(next)+" ("+songRoman(next)+") · "+songStep+" of "+total);
+  }
+  renderSongs();
+}
+function selectSong(i){
+  songIdx=i;songStep=0;songDone=false;songCooldownUntil=Date.now()+800;
+  $("songFeedback").textContent="Follow along in the key of "+keyLabel()+" — play the highlighted chord to advance.";
+  renderSongs();render();
+}
+function startSongs(){
+  if(songActive)return;
+  initAudio();
+  if(demoTimer)stopDemo();
+  songActive=true;songStep=0;songDone=false;songCooldownUntil=Date.now()+800;
+  if(mode==="idle"){mode="touch";syncButtons()}
+  if(mode!=="camera")setDeck(true);
+  $("songFeedback").textContent="Follow along in the key of "+keyLabel()+" — play the highlighted chord with your hands or the touch deck to advance.";
+  renderSongs();render();
+  setStatus("Songs mode — play the highlighted chord ("+songChordName(songTarget())+") to advance. Any voicing counts, on any instrument.");
+}
+function stopSongs(){
+  songActive=false;songDone=false;songStep=0;
+  if(songCelebTimer)clearTimeout(songCelebTimer);
+  renderSongs();render();
+  setStatus("Songs mode off — keep playing freely, by hand or by touch.");
+}
+function render(){
+  var on=state.degree>0;
+  stage.classList.toggle("playing",on&&state.sounding);
+  /* mode badge */
+  var badge="",duo=false;
+  if(mode==="camera"){
+    if(playStyle==="DUO"){badge="<b>Two hands</b> · chord + shape";duo=true}
+    else if(playStyle==="SHAPE"){badge="<b>Right hand</b> · holding the chord";duo=true}
+    else if(playStyle==="SOLO"){badge="<b>Solo</b> · one hand plays all"}
+    else badge="Camera on · show a hand";
+  }else if(mode==="demo"){badge="<b>Demo</b> · I–vi–ii–V"}
+  else if(mode==="touch"){badge="<b>Touch</b> · tap the deck"}
+  else badge="One hand plays · two shape it";
+  if(songActive){
+    if(songDone){badge="<b>Song complete</b> · "+SONGS[songIdx].title;duo=true}
+    else{var st=songTarget();badge="<b>Songs</b> · play <b>"+(st?songChordName(st):"")+"</b> · "+(songStep+1)+"/"+SONGS[songIdx].steps.length}
+  }
+  modeBadge.innerHTML=badge;
+  modeBadge.className="modebadge"+(duo?" duo":"");
+  if(on){
+    var roman=ROMAN[state.degree-1];
+    degreeEl.textContent=(state.minor?roman.toLowerCase():roman)+"  ·  key of "+keyLabel();
+    chordEl.textContent=chordName();
+    chordEl.className="chord"+(state.minor?" minor":"");
+    var q=QUALITIES[state.quality-1];
+    qualityEl.textContent=(state.minor?q.minor:q.major)+(state.octaveDown?"  ·  −8ve":"");
+    var root=NOTE_NAMES[((rootMidi()%12)+12)%12];
+    notesEl.innerHTML=chordMidis().map(function(m){
+      var nm=noteName(m);
+      return "<b"+(nm.replace(/[0-9]/g,"")===root?' class="root"':"")+">"+nm+"</b>";
+    }).join("");
+    glow.style.background=GLOW_COLORS[state.degree-1];
+  }else{
+    degreeEl.textContent="—";
+    chordEl.textContent="♪";
+    chordEl.className="chord rest";
+    qualityEl.textContent=mode==="camera"?"Show a hand to play":"Warm chords, played by hand";
+    notesEl.innerHTML="";
+  }
+  /* deck sync */
+  Array.prototype.forEach.call($("pads").children,function(p,i){
+    p.classList.toggle("active",state.degree===i+1);
+    var tgt=songActive&&!songDone?songTarget():null;
+    p.classList.toggle("target",!!tgt&&tgt.d===i+1);
+    p.querySelector("small").textContent=padChordLabel(i+1);
+  });
+  $("majorBtn").classList.toggle("active",!state.minor);
+  $("minorBtn").classList.toggle("active",state.minor);
+  Array.prototype.forEach.call($("qualityRow").children,function(b,i){
+    b.classList.toggle("active",state.quality===i+1);
+  });
+  $("octBtn").classList.toggle("active",state.octaveDown);
+  $("octBtn").setAttribute("aria-pressed",String(state.octaveDown));
+  var vp=Math.round(state.volume*100),fp=Math.round(state.filter*100);
+  $("volBar").style.width=vp+"%";$("volPct").textContent=vp+"%";
+  $("fltBar").style.width=((fp+100)/2)+"%";$("fltPct").textContent=(fp>0?"+":"")+fp+"%";
+  if(mode!=="camera"){
+    $("volSlider").value=vp;$("fltSlider").value=fp;
+  }
+  applyAudio();
+  if(songActive)checkSongProgress();
+}
+function keyLabel(){
+  for(var i=0;i<KEYS.length;i++)if(KEYS[i][1]===state.keyPc)return KEYS[i][0];
+  return "A";
+}
+function padChordLabel(deg){
+  var saved=state.degree;state.degree=deg;
+  var r=rootMidi();state.degree=saved;
+  return NOTE_NAMES[((r%12)+12)%12]+(state.minor?"m":"");
+}
+function setStatus(msg,isErr){
+  statusEl.textContent=msg;
+  statusEl.className="status"+(isErr?" err":"");
+}
+
+/* ---------------- controls ---------------- */
+var keySel=$("keySel");
+KEYS.forEach(function(k){
+  var o=document.createElement("option");o.value=k[1];o.textContent=k[0];
+  if(k[1]===state.keyPc)o.selected=true;
+  keySel.appendChild(o);
+});
+keySel.addEventListener("change",function(){state.keyPc=+keySel.value;render();if(songActive)renderSongs()});
+$("songsBtn").addEventListener("click",function(){if(songActive)stopSongs();else startSongs()});
+$("songExitBtn").addEventListener("click",stopSongs);
+$("songRestartBtn").addEventListener("click",function(){selectSong(songIdx)});
+$("songNextBtn").addEventListener("click",function(){selectSong((songIdx+1)%SONGS.length)});
+$("instSel").addEventListener("change",function(e){
+  state.instrument=e.target.value;
+  lastPluckSig=null;   /* re-strike the current chord on the new instrument */
+  var prof=SUSTAIN_PROFILES[state.instrument];
+  if(prof)voices.forEach(function(v){
+    v.osc.type=prof.wave;v.det.type=prof.wave;v.det.detune.value=prof.detune;
+  });
+  render();
+});
+
+var pads=$("pads");
+ROMAN.forEach(function(r,i){
+  var b=document.createElement("button");
+  b.type="button";b.className="pad";
+  b.innerHTML=r+"<small></small>";
+  b.setAttribute("aria-label","Degree "+r);
+  b.addEventListener("click",function(){
+    ensureTouch();
+    state.degree=(state.degree===i+1)?0:i+1;
+    state.sounding=state.degree>0;
+    render();
+  });
+  pads.appendChild(b);
+});
+var qRow=$("qualityRow");
+QUALITIES.forEach(function(q,i){
+  var b=document.createElement("button");
+  b.type="button";b.className="chip";b.textContent=(i+1)+" · "+q.label;
+  b.addEventListener("click",function(){ensureTouch();state.quality=i+1;render()});
+  qRow.appendChild(b);
+});
+$("majorBtn").addEventListener("click",function(){ensureTouch();state.minor=false;render()});
+$("minorBtn").addEventListener("click",function(){ensureTouch();state.minor=true;render()});
+$("restBtn").addEventListener("click",function(){state.degree=0;state.sounding=false;render()});
+$("octBtn").addEventListener("click",function(){ensureTouch();state.octaveDown=!state.octaveDown;render()});
+$("volSlider").addEventListener("input",function(e){ensureTouch();state.volume=e.target.value/100;render()});
+$("fltSlider").addEventListener("input",function(e){ensureTouch();state.filter=e.target.value/100;render()});
+
+/* collapsible touch deck: slim bar by default so the camera stays clear */
+function setDeck(open){
+  $("deck").classList.toggle("collapsed",!open);
+  $("deckToggle").setAttribute("aria-expanded",String(open));
+  $("deckHint").textContent=open?"tap to hide":"chords by tap — tap to open";
+}
+$("deckToggle").addEventListener("click",function(){
+  setDeck($("deck").classList.contains("collapsed"));
+});
+
+function ensureTouch(){
+  initAudio();
+  if(mode==="idle"||mode==="demo"){mode="touch";syncButtons();
+    setStatus("Touch mode — tap a degree, shape it on the right. Or start the camera and use your hands.");}
+}
+$("touchBtn").addEventListener("click",function(){
+  initAudio();mode="touch";hideCamHelp();setDeck(true);syncButtons();
+  if(!state.degree){state.degree=1}
+  state.sounding=true;render();
+  setStatus("Touch mode — tap a degree, shape it on the right. Or start the camera and use your hands.");
+});
+
+/* demo progression I–vi–ii–V */
+var demoTimer=null;
+$("demoBtn").addEventListener("click",function(){
+  initAudio();
+  if(demoTimer){stopDemo();return}
+  mode="demo";syncButtons();
+  var seq=[{d:1,m:false,q:3},{d:6,m:true,q:1},{d:2,m:true,q:3},{d:5,m:false,q:4}];
+  var i=0;
+  var step=function(){
+    var s=seq[i%seq.length];i++;
+    state.degree=s.d;state.minor=s.m;state.quality=s.q;
+    state.octaveDown=false;state.volume=0.8;state.filter=0.15;
+    state.sounding=true;render();
+  };
+  step();demoTimer=setInterval(step,1900);
+  setStatus("Playing I–vi–ii–V in "+keyLabel()+". Tap the button again to stop, or grab a pad to take over.");
+});
+function stopDemo(){
+  if(demoTimer){clearInterval(demoTimer);demoTimer=null}
+  if(mode==="demo"){mode="touch";state.sounding=state.degree>0;syncButtons();render()}
+}
+$("pads").addEventListener("click",stopDemo,true);
+qRow.addEventListener("click",stopDemo,true);
+
+function syncButtons(){
+  $("camBtn").hidden=(mode==="camera");
+  $("camBtn").disabled=!!camStarting;
+  $("camBtn").textContent=camStarting?"Starting camera…":
+    (camFailed?"Try camera again":"Start camera");
+  $("camRetryBtn").disabled=!!camStarting;
+  $("camRetryBtn").textContent=camStarting?"Starting camera…":"Try camera again";
+  $("stopBtn").hidden=(mode!=="camera");
+  $("touchBtn").classList.toggle("on",mode==="touch");
+  $("demoBtn").textContent=demoTimer?"■ Stop demo":"▶ I–vi–ii–V";
+  $("demoBtn").classList.toggle("on",!!demoTimer);
+}
+
+/* ---------------- camera + hand tracking ----------------
+   Landmarks arrive in RAW camera space (the frame is never flipped).
+   The single mirror lives in exactly two places that must agree:
+   the video's CSS scaleX(-1) and the (1 - x) when landmarks are drawn
+   or converted to screen position. Distances are computed in true pixel
+   aspect (x scaled by frame aspect) so finger geometry is undistorted. */
+var hands=null,stream=null,camRunning=false,sending=false;
+var camStarting=false,camFailed=false;
+var pending=null,pendingSince=0,lastSeen=0;
+var lastLeftSeen=0,lastRightSeen=0,lastStatusKey="";
+var procCanvas=document.createElement("canvas"),procCtx=procCanvas.getContext("2d",{willReadFrequently:true});
+var sampleCanvas=document.createElement("canvas"),sampleCtx=sampleCanvas.getContext("2d",{willReadFrequently:true});
+sampleCanvas.width=48;sampleCanvas.height=36;
+var filterSupported=typeof procCtx.filter==="string";
+var gain=1,lastGainCheck=0,frameDark=false;
+
+/* per-role tracking memory: smoothed landmarks, finger hysteresis, and the
+   last screen position of each role so roles never swap mid-phrase */
+var roleTrack={
+  chord:{lm:null,fingers:null,pos:null,seen:0},
+  shape:{lm:null,fingers:null,pos:null,seen:0}
+};
+
+$("camBtn").addEventListener("click",startCamera);
+$("camRetryBtn").addEventListener("click",startCamera);
+$("camTouchBtn").addEventListener("click",function(){hideCamHelp();$("touchBtn").click()});
+$("stopBtn").addEventListener("click",function(){stopCamera();camFailed=false;hideCamHelp();
+  mode="touch";setDeck(true);syncButtons();render();
+  setStatus("Camera off. Touch mode — tap a degree to play.");});
+
+function delay(ms){return new Promise(function(res){setTimeout(res,ms)})}
+function showCamHelp(title,why,steps){
+  $("camHelpTitle").textContent=title;
+  $("camHelpWhy").textContent=why;
+  $("camHelpSteps").innerHTML=steps.map(function(s){return "<li>"+s+"</li>"}).join("");
+  $("camHelp").hidden=false;
+}
+function hideCamHelp(){$("camHelp").hidden=true}
+
+var PERMISSION_STEPS=[
+  "On your phone open <b>Settings → Apps → Muse → Permissions → Camera</b> and set it to <b>Allow</b>.",
+  "Come back here and tap <b>Try camera again</b> — allow the prompt if one appears.",
+  "If it still refuses, the in-app view may block the camera entirely. The touch deck below plays the same chords."
+];
+var BUSY_STEPS=[
+  "Close anything else using the camera — video calls, the Camera app, other tabs — then tap <b>Try camera again</b>.",
+  "Check the permission too: <b>Settings → Apps → Muse → Permissions → Camera → Allow</b>.",
+  "Still failing after that? The in-app view may block camera access on this phone. Play by touch below — same chords, no camera needed."
+];
+function camErrorInfo(err){
+  var name=(err&&err.name)?err.name:"Error";
+  if(name==="NotAllowedError"||name==="SecurityError"){
+    return {title:"Camera permission is blocked",
+      why:"The phone or the app view refused camera access ("+name+"). Nothing is recorded — the feed never leaves this page.",
+      steps:PERMISSION_STEPS};
+  }
+  if(name==="AbortError"||name==="NotReadableError"||name==="TrackStartError"){
+    return {title:"Camera didn't start ("+name+")",
+      why:"We retried with the simplest camera settings and it still wouldn't open. Usually another app is holding the camera, or the in-app view blocks it.",
+      steps:BUSY_STEPS};
+  }
+  if(name==="NotSupportedError"){
+    return {title:"Camera isn't available in this view",
+      why:"The in-app view doesn't expose a camera to the page, so hand tracking can't run here.",
+      steps:PERMISSION_STEPS};
+  }
+  if(name==="NotFoundError"||name==="OverconstrainedError"||name==="DevicesNotFoundError"){
+    return {title:"No camera found",
+      why:"This device didn't offer a camera the page can use ("+name+").",
+      steps:BUSY_STEPS};
+  }
+  return {title:"Camera didn't start ("+name+")",
+    why:"Something stopped the camera from opening, even after retrying with the simplest settings.",
+    steps:BUSY_STEPS};
+}
+function failCamera(err){
+  camStarting=false;camFailed=true;camRunning=false;
+  stage.classList.remove("live");
+  cleanupStream();
+  state.sounding=false;
+  mode="touch";playStyle="—";
+  var info=camErrorInfo(err);
+  setStatus(info.title+". Follow the steps below, or play by touch.",true);
+  showCamHelp(info.title,info.why,info.steps);
+  syncButtons();render();
+}
+function cleanupStream(){
+  if(stream){stream.getTracks().forEach(function(t){try{t.stop()}catch(e){}});stream=null}
+  try{video.pause()}catch(e){}
+  video.srcObject=null;video.style.filter="";
+  $("lowLight").classList.remove("show");
+  setDots(false,false);
+}
+function gum(constraints){
+  if(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia){
+    return navigator.mediaDevices.getUserMedia(constraints);
+  }
+  var legacy=navigator.getUserMedia||navigator.webkitGetUserMedia||navigator.mozGetUserMedia;
+  if(legacy){
+    return new Promise(function(res,rej){legacy.call(navigator,constraints,res,rej)});
+  }
+  return Promise.reject({name:"NotSupportedError"});
+}
+function playVideo(){
+  video.muted=true;video.playsInline=true;video.autoplay=true;
+  var p;
+  try{p=video.play()}catch(e){return Promise.reject(e)}
+  if(!p||!p.catch)return Promise.resolve();
+  return p.catch(function(err){
+    /* play() interrupted (common in app webviews): give it a beat, try once more */
+    if(err&&err.name==="AbortError"){
+      return delay(350).then(function(){return video.play()});
+    }
+    throw err;
+  });
+}
+function waitForFrame(){
+  if(video.readyState>=2)return Promise.resolve();
+  return new Promise(function(res){
+    var done=false;
+    var finish=function(){if(!done){done=true;res()}};
+    video.addEventListener("loadeddata",finish,{once:true});
+    setTimeout(finish,5000); /* don't hang the start on a slow first frame */
+  });
+}
+/* simplest requests first: no resolution demands a phone webview can choke on */
+var CAM_TRIES=[
+  {video:{facingMode:"user"},audio:false},
+  {video:true,audio:false},
+  {video:{facingMode:{ideal:"user"}},audio:false}
+];
+function attemptCamera(i){
+  return gum(CAM_TRIES[i]).then(function(s){
+    stream=s;video.srcObject=s;
+    return playVideo().then(waitForFrame);
+  }).catch(function(err){
+    cleanupStream();
+    var name=(err&&err.name)?err.name:"";
+    var retryable=name!=="NotAllowedError"&&name!=="SecurityError"&&name!=="NotSupportedError";
+    if(retryable&&i<CAM_TRIES.length-1){
+      setStatus("Camera hiccup ("+(name||"error")+") — retrying with simpler settings…");
+      return delay(i===0?700:1200).then(function(){return attemptCamera(i+1)});
+    }
+    throw err;
+  });
+}
+
+function startCamera(){
+  if(camStarting||mode==="camera")return;
+  initAudio();stopDemo();
+  if(typeof Hands==="undefined"){
+    camFailed=true;mode="touch";
+    setStatus("Hand-tracking couldn't load. Check your connection, then try again — or play by touch.",true);
+    showCamHelp("Hand-tracking didn't load",
+      "The camera may be fine, but the hand-tracking library didn't arrive, so gestures can't be read yet.",
+      ["Check your connection, then tap <b>Try camera again</b>.",
+       "No luck? Play by touch below — same chords, no camera needed."]);
+    syncButtons();return;
+  }
+  if(window.isSecureContext===false){
+    failCamera({name:"NotSupportedError"});return;
+  }
+  if(!navigator.mediaDevices&&!navigator.getUserMedia&&
+     !navigator.webkitGetUserMedia&&!navigator.mozGetUserMedia){
+    camFailed=true;mode="touch";
+    setStatus("This app view won't give the page a camera. Play by touch below.",true);
+    showCamHelp("Camera isn't available in this view",
+      "The in-app view doesn't expose a camera to the page, so hand tracking can't run here.",
+      PERMISSION_STEPS);
+    syncButtons();return;
+  }
+  camStarting=true;hideCamHelp();syncButtons();
+  setStatus("Asking for the camera… if a permission prompt appears, tap Allow.");
+  attemptCamera(0).then(function(){
+    if(!hands){
+      hands=new Hands({locateFile:function(f){
+        return "https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/"+f;
+      }});
+      hands.setOptions({maxNumHands:2,modelComplexity:1,
+        minDetectionConfidence:0.3,minTrackingConfidence:0.25});
+      hands.onResults(onHands);
+    }
+    var track=stream&&stream.getVideoTracks?stream.getVideoTracks()[0]:null;
+    if(track){
+      track.onended=function(){
+        if(camRunning)failCamera({name:"NotReadableError"});
+      };
+    }
+    camStarting=false;camFailed=false;
+    state.degree=0;state.quality=1;state.octaveDown=false;state.sounding=false;
+    pending=null;lastSeen=0;lastLeftSeen=0;lastRightSeen=0;lastStatusKey="";
+    gain=1;lastGainCheck=0;frameDark=false;
+    roleTrack.chord={lm:null,fingers:null,pos:null,seen:0};
+    roleTrack.shape={lm:null,fingers:null,pos:null,seen:0};
+    mode="camera";playStyle="—";camRunning=true;stage.classList.add("live");
+    setDeck(false);syncButtons();
+    setStatus("Camera on. Show one hand to play — add the second hand to shape the chord.");
+    requestAnimationFrame(camLoop);
+  }).catch(failCamera);
+}
+function stopCamera(){
+  camRunning=false;stage.classList.remove("live");
+  cleanupStream();
+  ctx2d.clearRect(0,0,canvas.width,canvas.height);
+  state.sounding=false;playStyle="—";
+}
+function clamp(v,lo,hi){return Math.max(lo,Math.min(hi,v))}
+
+/* Low light, in two layers:
+   1) measure frame brightness twice a second; lift dark frames before they
+      reach the tracker (canvas filter where supported, a manual per-pixel
+      gain where it isn't — e.g. Safari) and mirror the lift on screen.
+   2) a "boost on" badge so the player knows the page is working harder. */
+function prepareFrame(now){
+  if(!video.videoWidth)return video;
+  if(now-lastGainCheck>500){
+    lastGainCheck=now;
+    try{
+      sampleCtx.drawImage(video,0,0,48,36);
+      var px=sampleCtx.getImageData(0,0,48,36).data,sum=0,n=0;
+      for(var i=0;i<px.length;i+=16){
+        sum+=0.299*px[i]+0.587*px[i+1]+0.114*px[i+2];n++;
+      }
+      var mean=n?sum/n:118;
+      frameDark=mean<58;
+      var desired=clamp(122/Math.max(mean,1),1,3.1);
+      gain+=(desired-gain)*0.45;
+      if(gain<1.05)gain=1;
+      video.style.filter=gain>1?
+        "brightness("+Math.min(gain,1.9).toFixed(2)+") contrast(1.05) saturate(1.03)":"";
+      $("lowLight").classList.toggle("show",gain>1.12);
+    }catch(e){/* sampling is best-effort */}
+  }
+  var scale=Math.min(1,640/Math.max(video.videoWidth,video.videoHeight));
+  var pw=Math.round(video.videoWidth*scale),ph=Math.round(video.videoHeight*scale);
+  if(procCanvas.width!==pw||procCanvas.height!==ph){
+    procCanvas.width=pw;procCanvas.height=ph;
+  }
+  if(filterSupported){
+    procCtx.filter=gain>1?
+      "brightness("+gain.toFixed(2)+") contrast(1.06) saturate(1.05)":"none";
+    procCtx.drawImage(video,0,0,pw,ph);
+    procCtx.filter="none";
+  }else{
+    procCtx.drawImage(video,0,0,pw,ph);
+    if(gain>1.05){
+      /* no canvas-filter support: lift the pixels directly */
+      try{
+        var img=procCtx.getImageData(0,0,pw,ph),dd=img.data,g=gain;
+        for(var j=0;j<dd.length;j+=4){
+          dd[j]=dd[j]*g>255?255:dd[j]*g;
+          dd[j+1]=dd[j+1]*g>255?255:dd[j+1]*g;
+          dd[j+2]=dd[j+2]*g>255?255:dd[j+2]*g;
+        }
+        procCtx.putImageData(img,0,0);
+      }catch(e){/* best-effort */}
+    }
+  }
+  return procCanvas;
+}
+function camLoop(){
+  if(!camRunning)return;
+  if(!sending&&video.readyState>=2){
+    sending=true;
+    hands.send({image:prepareFrame(performance.now())}).then(
+      function(){sending=false},function(){sending=false});
+  }
+  requestAnimationFrame(camLoop);
+}
+
+/* ---- gesture reading: true-aspect distances + per-finger hysteresis ---- */
+function distA(a,b,aspect){
+  var dx=(a.x-b.x)*aspect,dy=a.y-b.y;   /* x measured in frame-height units */
+  return Math.sqrt(dx*dx+dy*dy);
+}
+function fingerState(mem,name,lm,tip,pip,aspect){
+  /* extended when the tip clearly out-reaches the middle joint from the
+     wrist; folded when it clearly doesn't; in between, keep the last call —
+     this dead-band is what stops fingers flickering at the threshold */
+  var ratio=distA(lm[tip],lm[0],aspect)/Math.max(distA(lm[pip],lm[0],aspect),1e-4);
+  var prev=!!mem[name];
+  var next=ratio>1.09?true:(ratio<0.99?false:prev);
+  mem[name]=next;
+  return next;
+}
+function thumbState(mem,lm,aspect){
+  /* thumb is out when its tip clearly out-reaches its own joint,
+     measured against the pinky knuckle it pulls away from */
+  var ratio=distA(lm[4],lm[17],aspect)/Math.max(distA(lm[3],lm[17],aspect),1e-4);
+  var prev=!!mem.thumb;
+  var next=ratio>1.13?true:(ratio<1.03?false:prev);
+  mem.thumb=next;
+  return next;
+}
+function readHand(lm,mem,aspect){
+  return {
+    thumb:thumbState(mem,lm,aspect),
+    index:fingerState(mem,"index",lm,8,6,aspect),
+    middle:fingerState(mem,"middle",lm,12,10,aspect),
+    ring:fingerState(mem,"ring",lm,16,14,aspect),
+    pinky:fingerState(mem,"pinky",lm,20,18,aspect),
+    wristY:lm[0].y,
+    screenX:1-lm[0].x,                  /* the single mirror */
+    /* mirrored lean: + = fingers lean screen-right (inward for the left hand) */
+    tilt:-(lm[9].x-lm[0].x)*aspect
+  };
+}
+function smoothLm(prev,raw){
+  if(!prev||prev.length!==raw.length){
+    return raw.map(function(p){return {x:p.x,y:p.y,z:p.z||0}});
+  }
+  var out=new Array(raw.length);
+  for(var i=0;i<raw.length;i++){
+    out[i]={
+      x:prev[i].x+(raw[i].x-prev[i].x)*0.55,
+      y:prev[i].y+(raw[i].y-prev[i].y)*0.55,
+      z:raw[i].z||0
+    };
+  }
+  return out;
+}
+function volFromY(y){
+  return 0.2+0.8*clamp((0.95-y)/0.85,0,1);  /* never fully silent while up */
+}
+function leftDegree(h){
+  if(h.index&&h.pinky&&!h.middle&&!h.ring)return h.thumb?7:6;
+  var n=(h.thumb?1:0)+(h.index?1:0)+(h.middle?1:0)+(h.ring?1:0)+(h.pinky?1:0);
+  return n>=1&&n<=5?n:0;
+}
+function rightQuality(h){
+  var n=(h.index?1:0)+(h.middle?1:0)+(h.ring?1:0)+(h.pinky?1:0);
+  return n>=1&&n<=4?n:0;
+}
+function setDots(chordOn,shapeOn){
+  $("dotChord").className="hdot"+(chordOn?" on-a":"");
+  $("dotShape").className="hdot"+(shapeOn?" on-g":"");
+}
+
+var CONNECTIONS=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],
+  [9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+/* Where the cover-fitted video sits inside the stage: it fills the whole
+   screen and the overflow crops (offsets go negative), so landmarks map
+   onto the same cropped picture the player sees. */
+function frameRect(){
+  var sw=stage.clientWidth,sh=stage.clientHeight;
+  var vw=video.videoWidth||4,vh=video.videoHeight||3;
+  var scale=Math.max(sw/vw,sh/vh);
+  var dw=vw*scale,dh=vh*scale;
+  return {sw:sw,sh:sh,ox:(sw-dw)/2,oy:(sh-dh)/2,dw:dw,dh:dh};
+}
+function drawHands(list,roles){
+  var r=frameRect();
+  var dpr=Math.min(window.devicePixelRatio||1,2);
+  var cw=Math.round(r.sw*dpr),ch=Math.round(r.sh*dpr);
+  if(canvas.width!==cw||canvas.height!==ch){canvas.width=cw;canvas.height=ch}
+  ctx2d.setTransform(dpr,0,0,dpr,0,0);
+  ctx2d.clearRect(0,0,r.sw,r.sh);
+  list.forEach(function(lm,idx){
+    var role=roles[idx]||"chord";
+    var color=role==="shape"?"rgba(60,196,116,.95)":"rgba(246,183,60,.95)";
+    function pt(p){return {x:r.ox+(1-p.x)*r.dw,y:r.oy+p.y*r.dh}}
+    ctx2d.strokeStyle=color;ctx2d.lineWidth=3;
+    ctx2d.lineCap="round";ctx2d.lineJoin="round";
+    CONNECTIONS.forEach(function(c){
+      var a=pt(lm[c[0]]),b=pt(lm[c[1]]);
+      ctx2d.beginPath();ctx2d.moveTo(a.x,a.y);ctx2d.lineTo(b.x,b.y);ctx2d.stroke();
+    });
+    lm.forEach(function(p){
+      var q=pt(p);
+      ctx2d.beginPath();ctx2d.arc(q.x,q.y,3.4,0,7);
+      ctx2d.fillStyle="#fff";ctx2d.fill();
+      ctx2d.lineWidth=1.5;ctx2d.strokeStyle=color;ctx2d.stroke();
+    });
+    var w=pt(lm[0]);
+    ctx2d.font="800 11px system-ui,sans-serif";ctx2d.textAlign="center";
+    ctx2d.fillStyle=color;
+    ctx2d.fillText(role==="chord"?"CHORD":(role==="shape"?"SHAPE":"SOLO"),
+      clamp(w.x,38,r.sw-38),Math.min(r.sh-10,w.y+26));
+  });
+}
+
+function onHands(results){
+  if(mode!=="camera")return;
+  var raw=(results.multiHandLandmarks||[]).slice();
+  var now=performance.now();
+  var aspect=(video.videoWidth&&video.videoHeight)?
+    video.videoWidth/video.videoHeight:4/3;
+
+  /* --- assign roles. Screen position first (screen-left = chord), then a
+     continuity check: if swapping the pair matches where each role was a
+     moment ago much better, the hands have crossed — follow the hands,
+     not the sides, so the chord hand never silently becomes the shape. --- */
+  var items=raw.map(function(lm){
+    return {lm:lm,sx:1-lm[0].x,sy:lm[0].y};
+  });
+  items.sort(function(a,b){return a.sx-b.sx});   /* screen-left first */
+  var assignment=[];   /* [{item, role}] in draw order */
+  if(items.length>=2){
+    var a=items[0],b=items[1];
+    var roleForA="chord",roleForB="shape";
+    var pc=roleTrack.chord.pos,ps=roleTrack.shape.pos;
+    if(pc&&ps&&now-roleTrack.chord.seen<900&&now-roleTrack.shape.seen<900){
+      function d2(it,p){var dx=it.sx-p.x,dy=it.sy-p.y;return dx*dx+dy*dy}
+      var keep=d2(a,pc)+d2(b,ps),swap=d2(b,pc)+d2(a,ps);
+      if(swap<keep*0.6){roleForA="shape";roleForB="chord"}
+    }
+    assignment=[{item:a,role:roleForA},{item:b,role:roleForB}];
+  }else if(items.length===1){
+    var it=items[0],role="solo";
+    /* a lone hand near where the shape hand just was, while the chord hand
+       was also just there, is the shape hand holding the chord — anything
+       else is a solo hand taking over the whole instrument */
+    var ps2=roleTrack.shape.pos;
+    if(ps2&&now-roleTrack.shape.seen<1600&&now-roleTrack.chord.seen<1600){
+      var dxs=it.sx-ps2.x,dys=it.sy-ps2.y;
+      if(dxs*dxs+dys*dys<0.09)role="shape";
+    }
+    assignment=[{item:it,role:role}];
+  }
+
+  var cand={degree:0,minor:state.minor,quality:state.quality,
+            octaveDown:state.octaveDown,sounding:false};
+  var statusKey="",statusMsg="";
+  var drawList=[],drawRoles=[];
+  var chordPresent=false,shapePresent=false;
+
+  function takeRole(it,role){
+    var tr=roleTrack[role==="shape"?"shape":"chord"];
+    tr.lm=smoothLm(tr.lm,it.lm);
+    if(!tr.fingers)tr.fingers={};
+    tr.pos={x:it.sx,y:it.sy};tr.seen=now;
+    drawList.push(tr.lm);drawRoles.push(role==="solo"?"solo":role);
+    return readHand(tr.lm,tr.fingers,aspect);
+  }
+  function chordWith(h){           /* chord / solo hand: degree + major/minor */
+    cand.degree=leftDegree(h);
+    if(h.tilt>0.03)cand.minor=false;        /* lean in = major */
+    else if(h.tilt<-0.03)cand.minor=true;   /* lean out = minor */
+  }
+  function shapeWith(h){           /* shape hand: voicing + expression */
+    var q=rightQuality(h);
+    if(q)cand.quality=q;
+    cand.octaveDown=h.thumb;
+    state.volume=volFromY(h.wristY);
+    state.filter=clamp(h.tilt*5,-1,1);
+    return q;
+  }
+
+  var hasChord=false,hasShape=false,hasSolo=false;
+  assignment.forEach(function(asn){
+    if(asn.role==="chord")hasChord=true;
+    else if(asn.role==="shape")hasShape=true;
+    else hasSolo=true;
+  });
+
+  if(hasChord&&hasShape){
+    lastSeen=now;lastLeftSeen=now;lastRightSeen=now;
+    /* read both hands first (either may come first when crossed),
+       then combine — sounding needs the degree AND a shape-hand count */
+    var chordH=null,shapeH=null;
+    assignment.forEach(function(asn){
+      var h=takeRole(asn.item,asn.role);
+      if(asn.role==="chord"){chordPresent=true;chordH=h}
+      else{shapePresent=true;shapeH=h}
+    });
+    chordWith(chordH);
+    var q2=shapeWith(shapeH);
+    cand.sounding=cand.degree>0&&q2>0;
+    playStyle="DUO";
+    statusKey="two";
+    statusMsg="Two hands: left picks the chord, right shapes it — height is volume, wrist tilt sweeps the filter.";
+  }else if(hasShape){
+    lastSeen=now;lastRightSeen=now;
+    var hh=takeRole(assignment[0].item,"shape");
+    shapePresent=true;
+    cand.degree=state.degree;cand.minor=state.minor;
+    cand.sounding=state.degree>0&&shapeWith(hh)>0;
+    playStyle="SHAPE";
+    statusKey="rightonly";
+    statusMsg="Left hand lost — holding the chord. Bring it back, or drop this hand and raise it again to play solo.";
+  }else if(hasSolo){
+    lastSeen=now;
+    var hs=takeRole(assignment[0].item,"solo");
+    chordPresent=true;
+    chordWith(hs);
+    cand.quality=state.quality;   /* keep last voicing/octave for continuity */
+    state.volume=volFromY(hs.wristY);
+    state.filter=clamp(hs.tilt*3,-1,1);
+    cand.sounding=cand.degree>0;
+    playStyle="SOLO";
+    statusKey="solo";
+    statusMsg="One hand playing: fingers pick the chord, tilt in for major / out for minor, raise for volume. Add your other hand for 7ths and filter.";
+  }else{
+    if(now-lastSeen<=900){return}  /* brief dropout: hold chord and skeleton as-is */
+    cand.degree=0;cand.sounding=false;
+    playStyle="—";
+    statusKey="none";
+    statusMsg=frameDark?
+      "It's dark and no hand is in view — the boost is on, but face a lamp if reads flicker. Show a hand to play.":
+      "Show a hand to play — one hand is enough. Palms to the camera, fingers spread.";
+  }
+  drawHands(drawList,drawRoles);
+  setDots(chordPresent,shapePresent);
+  if(statusKey&&statusKey!==lastStatusKey){
+    lastStatusKey=statusKey;setStatus(statusMsg);
+  }
+
+  /* stabilizer: a new discrete shape must hold ~90ms before it commits */
+  var key=[cand.degree,cand.minor,cand.quality,cand.octaveDown,cand.sounding].join("|");
+  var cur=[state.degree,state.minor,state.quality,state.octaveDown,state.sounding].join("|");
+  if(key===cur){pending=null;render();return}
+  if(pending!==key){pending=key;pendingSince=now;render();return}
+  if(now-pendingSince>=90){
+    state.degree=cand.degree;state.minor=cand.minor;state.quality=cand.quality;
+    state.octaveDown=cand.octaveDown;state.sounding=cand.sounding;
+    pending=null;
+  }
+  render();
+}
+
+/* ---------------- guide ---------------- */
+function fingerRow(up){ /* up: [thumb,index,middle,ring,pinky] */
+  return '<span class="fingers">'+up.map(function(u){
+    return '<i class="'+(u?"up":"")+'"></i>'}).join("")+"</span>";
+}
+var LEFT_GUIDE=[
+  [[0,1,0,0,0],"1 finger","I — tonic"],
+  [[0,1,1,0,0],"2 fingers","II"],
+  [[0,1,1,1,0],"3 fingers","III"],
+  [[0,1,1,1,1],"4 fingers","IV"],
+  [[1,1,1,1,1],"5 fingers","V — dominant"],
+  [[0,1,0,0,1],"Index + pinky","VI"],
+  [[1,1,0,0,1],"Index + pinky + thumb","VII — just under the tonic"],
+  [[0,0,0,0,0],"Fist","Rest"]
+];
+var RIGHT_GUIDE=[
+  [[0,1,0,0,0],"1 finger","Triad, root position"],
+  [[0,1,1,0,0],"2 fingers","First inversion"],
+  [[0,1,1,1,0],"3 fingers","Major 7th / minor 7th"],
+  [[0,1,1,1,1],"4 fingers","Dominant 7th / diminished 7th"],
+  [[1,1,0,0,0],"Add the thumb","Same chord, one octave down"],
+  [[0,0,0,0,0],"Fist","Rest"]
+];
+function fillGuide(id,rows){
+  $(id).innerHTML=rows.map(function(r){
+    return '<div class="g-row">'+fingerRow(r[0])+
+      '<div><div class="what">'+r[1]+'</div><div class="how">'+r[2]+'</div></div></div>';
+  }).join("");
+}
+fillGuide("leftGuide",LEFT_GUIDE);
+fillGuide("rightGuide",RIGHT_GUIDE);
+
+syncButtons();
+render();
+})();
+</script>
+</body>
+</html>
