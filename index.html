@@ -148,6 +148,7 @@
   .take-head strong{font-family:var(--display);font-size:1rem}
   .take-head span{color:var(--muted);font-size:.84rem;font-weight:600}
   .take-audio{width:100%;height:42px;display:block;margin:2px 0 11px}
+  .take-video{width:100%;max-height:52dvh;background:#000;border-radius:12px;display:block;margin:2px 0 11px;object-fit:contain}
   .take-actions{display:flex;gap:8px;flex-wrap:wrap}
   .take-actions .btn{flex:1;min-width:104px}
   .take-note{margin:9px 0 0;color:var(--muted);font-size:.8rem;line-height:1.45}
@@ -309,6 +310,7 @@
       </select>
     </label>
     <button class="btn" id="recBtn" type="button" aria-pressed="false"><span class="recdot" aria-hidden="true"></span>Record</button>
+    <button class="btn" id="vidBtn" type="button" aria-pressed="false"><span class="recdot" aria-hidden="true"></span>Video</button>
     <button class="btn" id="songsBtn" type="button" aria-pressed="false">♪ Songs</button>
     <button class="btn" id="demoBtn" type="button">▶ I–vi–ii–V</button>
     <button class="btn" id="touchBtn" type="button">Play by touch</button>
@@ -333,6 +335,23 @@
         <button class="btn" id="discardBtn" type="button">Discard</button>
       </div>
       <p class="take-note" id="takeNote"></p>
+    </div>
+    <div class="rec-live" id="vidLive" hidden>
+      <span class="rec-dot" aria-hidden="true"></span>
+      <strong>Recording video</strong>
+      <span class="rec-time" id="vidTime">0:00</span>
+      <span class="rec-hint">Camera, hands and sound together — play your chords</span>
+      <button class="btn recording" id="vidStopBtn" type="button">■ Stop</button>
+    </div>
+    <div class="take" id="vidTakePanel" hidden>
+      <div class="take-head"><strong>Your video</strong><span id="vidMeta"></span></div>
+      <video class="take-video" id="takeVideo" controls playsinline preload="metadata" aria-label="Play back your video recording"></video>
+      <div class="take-actions">
+        <button class="btn primary" id="vidShareBtn" type="button">Share video</button>
+        <button class="btn" id="vidDownloadBtn" type="button">Download</button>
+        <button class="btn" id="vidDiscardBtn" type="button">Discard</button>
+      </div>
+      <p class="take-note" id="vidNote"></p>
     </div>
   </div>
 
@@ -447,6 +466,7 @@
       <li><b>Raise your hand</b> for volume — higher in the frame is louder, lower is softer.</li>
       <li><b>Five instruments</b> in the top bar: the warm synth and soft pad sustain while you hold a chord; piano, guitar and rebab strike fresh notes each time the chord changes — and the rebab rings with the nasal resonance of the Moroccan original.</li>
       <li><b>Record a take:</b> tap <b>Record</b> in the top bar, play, then tap <b>Stop</b>. Your performance is captured from the synth itself — whichever instrument is selected, from hands, touch or demo — ready to play back, share or download as an audio file.</li>
+      <li><b>Record a video:</b> tap <b>Video</b> next to Record and the performance is filmed as you play — camera, hand skeleton, chord readout and sound in one clip. On a phone the stage is portrait, so the video comes out portrait too, ready to post as a Reel or Short. No camera running? It films the stage and readout instead, so touch, demo and Songs performances all work. Tap <b>Stop</b> to preview, share or download the video.</li>
       <li><b>Songs mode:</b> tap <b>♪ Songs</b> in the top bar, pick <b>Close to You</b>, <b>Let It Be</b> or <b>Stand By Me</b>, then play the highlighted chord — with your hands or the touch deck, on any instrument. The right chord celebrates and advances to the next one, and the strip and progress bar track you through the song. Change the <b>Key</b> and the whole song transposes with it. You can record a follow-along performance with <b>Record</b> just like free play.</li>
       <li>Try <b>I → vi → ii → V</b> — the classic doo-wop loop: 1 finger tilted in, index+pinky tilted out, 2 fingers tilted out, 5 fingers tilted in — one hand can play the whole loop.</li>
       <li>Everything runs on your device: the camera feed never leaves this page, and no microphone is used.</li>
@@ -854,10 +874,11 @@ function clearTake(){
   try{au.pause()}catch(e){}
   au.removeAttribute("src");au.load();
   $("takePanel").hidden=true;
-  if(!isRecording())$("recBar").hidden=true;
+  syncRecBar();
 }
 function startRecording(){
   if(isRecording())return;
+  if(vidRecording){setStatus("The video recording is running — tap Stop on the video first, then record audio.");return}
   initAudio();
   if(!AC||!recTap){
     setStatus("Recording isn't supported in this view — your playing still works, but this browser can't capture the audio.",true);
@@ -882,6 +903,7 @@ function startRecording(){
   var btn2=$("recBtn");
   btn2.classList.add("recording");btn2.setAttribute("aria-pressed","true");
   btn2.innerHTML='<span class="recdot" aria-hidden="true"></span>Stop · 0:00';
+  $("vidBtn").disabled=true;
   if(recTimer)clearInterval(recTimer);
   recTimer=setInterval(updateRecTimer,250);
   setStatus("Recording — play your chords. Tap Stop when you're done to preview the take.");
@@ -908,6 +930,8 @@ function stopRecording(){
   btn.classList.remove("recording");btn.setAttribute("aria-pressed","false");
   btn.innerHTML='<span class="recdot" aria-hidden="true"></span>Record';
   recStartAt=0;
+  $("vidBtn").disabled=false;
+  syncRecBar();
   setStatus("Take recorded — press play to preview it, then share or download it below.");
 }
 function downloadTake(){
@@ -952,6 +976,305 @@ $("downloadBtn").addEventListener("click",downloadTake);
 $("discardBtn").addEventListener("click",function(){
   clearTake();
   setStatus("Take discarded. Tap Record whenever you're ready for another one.");
+});
+
+/* ---------------- video recording ----------------
+   A performance filmed as it happens. An off-screen canvas composites
+   the camera (cover-fit and mirrored, exactly like the stage), the hand
+   skeletons from the overlay canvas, and the chord readout; the synth's
+   output is tapped through a MediaStreamDestination — an extra output
+   on the compressor that leaves the speakers untouched, so you keep
+   hearing yourself while the video records (the same lesson the audio
+   recorder learned: never let a recorder take over the phone's sound).
+   MediaRecorder muxes canvas stream + synth audio into one file —
+   MP4 where the browser offers it, WebM elsewhere. The canvas takes
+   the stage's shape, so a portrait phone stage yields a portrait video
+   ready to post as a Reel or Short. With no camera it films the stage
+   visuals and readout instead, so touch, demo and Songs all record. */
+var vidRecording=false,vidRecorder=null,vidChunks=[],vidStartAt=0,vidTimer=null,
+    vidBlob=null,vidUrl=null,vidMime="video/webm",vidSecs=0,vidW=0,vidH=0,
+    vidInstLabel="",vidKeyLabel="",audioDest=null,vidRaf=0;
+var vidCanvas=document.createElement("canvas"),vidCtx=vidCanvas.getContext("2d");
+
+function syncRecBar(){
+  var any=!$("recLive").hidden||!$("takePanel").hidden||!$("vidLive").hidden||!$("vidTakePanel").hidden;
+  $("recBar").hidden=!any;
+  $("recBar").classList.toggle("recording",isRecording()||vidRecording);
+}
+function vidExt(){return vidMime.indexOf("mp4")>=0?"mp4":"webm"}
+function vidFilename(){
+  var d=new Date(),pad=function(n){return (n<10?"0":"")+n};
+  return "gesturesynth-video-"+d.getFullYear()+pad(d.getMonth()+1)+pad(d.getDate())+
+    "-"+pad(d.getHours())+pad(d.getMinutes())+pad(d.getSeconds())+"."+vidExt();
+}
+function pickVidMime(){
+  if(typeof MediaRecorder==="undefined")return null;
+  var cands=["video/mp4","video/webm;codecs=vp9,opus","video/webm;codecs=vp8,opus","video/webm"];
+  for(var i=0;i<cands.length;i++){
+    try{if(MediaRecorder.isTypeSupported(cands[i]))return cands[i]}catch(e){}
+  }
+  return "";
+}
+function updateVidTimer(){
+  if(!vidStartAt)return;
+  var t=fmtRecTime((Date.now()-vidStartAt)/1000);
+  $("vidTime").textContent=t;
+  if(vidRecording)$("vidBtn").innerHTML='<span class="recdot" aria-hidden="true"></span>Stop · '+t;
+}
+function hexA(hex,a){
+  var n=parseInt(hex.slice(1),16);
+  return "rgba("+((n>>16)&255)+","+((n>>8)&255)+","+(n&255)+","+a+")";
+}
+/* the readout, redrawn on the video canvas from the same live DOM state
+   the player sees: badge, degree, big chord name, quality, note names,
+   the Songs target when following along, and the credit along the bottom */
+function drawVidReadout(sw,sh){
+  var c=vidCtx,cx=sw/2,cy=sh*0.44;
+  var cs=Math.min(Math.max(sw*0.26,80),200);   /* chord size, mirrors the CSS clamp */
+  c.textAlign="center";c.textBaseline="middle";
+  function line(txt,y,font,fill,alpha){
+    if(!txt)return;
+    c.save();
+    c.globalAlpha=(alpha==null?1:alpha);
+    c.font=font;c.fillStyle=fill;
+    c.shadowColor="rgba(0,0,0,.85)";c.shadowBlur=14;c.shadowOffsetY=2;
+    c.fillText(txt,cx,y);
+    c.restore();
+  }
+  if(songActive&&!songDone){
+    var tgt=songTarget();
+    if(tgt)line("♪ PLAY  "+songChordName(tgt),cy-cs*1.18,"800 "+Math.round(cs*0.17)+"px system-ui,sans-serif","#f6b73c");
+  }else if(songActive&&songDone){
+    line("♪ SONG COMPLETE",cy-cs*1.18,"800 "+Math.round(cs*0.17)+"px system-ui,sans-serif","#3cc474");
+  }
+  var badge=modeBadge.textContent.replace(/\s+/g," ").trim();
+  line(badge.toUpperCase(),cy-cs*0.92,"800 "+Math.round(Math.max(11,cs*0.085))+"px system-ui,sans-serif","#f7f3e8",0.9);
+  if(state.degree>0){
+    line(degreeEl.textContent,cy-cs*0.6,"800 "+Math.round(cs*0.14)+"px system-ui,sans-serif","#3cc474");
+  }
+  var chAlpha=chordEl.classList.contains("rest")?0.32:(chordEl.classList.contains("minor")?0.6:1);
+  line(chordEl.textContent,cy,"800 "+Math.round(cs)+"px 'Baloo 2',system-ui,sans-serif","#f7f3e8",chAlpha);
+  line(qualityEl.textContent,cy+cs*0.66,"700 "+Math.round(cs*0.13)+"px system-ui,sans-serif","#dde3f0",0.95);
+  if(state.degree>0){
+    var names=[];
+    Array.prototype.forEach.call(notesEl.children,function(b){names.push(b.textContent)});
+    line(names.join("    "),cy+cs*0.66+Math.round(cs*0.3),"700 "+Math.round(cs*0.11)+"px system-ui,sans-serif","#f7f3e8",0.9);
+  }
+  c.save();
+  c.font="700 13px system-ui,sans-serif";c.fillStyle="#a9b3cc";c.globalAlpha=0.95;
+  c.shadowColor="rgba(0,0,0,.9)";c.shadowBlur=8;c.shadowOffsetY=1;
+  c.fillText("GestureSynth by Benyahya",cx,sh-16);
+  c.restore();
+}
+function drawVidFrame(){
+  var sw=stage.clientWidth,sh=stage.clientHeight;
+  if(!sw||!sh||!vidCanvas.width)return;
+  var W=vidCanvas.width,H=vidCanvas.height,c=vidCtx,k=W/sw;
+  c.setTransform(1,0,0,1,0,0);
+  var bg=c.createLinearGradient(0,0,0,H);
+  bg.addColorStop(0,"#0d1531");bg.addColorStop(0.55,"#0a0f22");bg.addColorStop(1,"#05070f");
+  c.fillStyle=bg;c.fillRect(0,0,W,H);
+  var camOn=(mode==="camera"&&stream&&video.videoWidth>0);
+  if(camOn){
+    var vw=video.videoWidth,vh=video.videoHeight;
+    var sc=Math.max(W/vw,H/vh),dw=vw*sc,dh=vh*sc,ox=(W-dw)/2,oy=(H-dh)/2;
+    c.save();
+    try{c.filter=(gain>1&&video.style.filter)?video.style.filter:"none"}catch(e){}
+    c.translate(W,0);c.scale(-1,1);   /* the same single mirror as the stage */
+    c.drawImage(video,ox,oy,dw,dh);
+    c.restore();
+    try{c.filter="none"}catch(e){}
+    var vg=c.createLinearGradient(0,0,0,H);
+    vg.addColorStop(0,"rgba(4,6,12,.45)");vg.addColorStop(0.2,"rgba(4,6,12,0)");
+    vg.addColorStop(0.6,"rgba(4,6,12,0)");vg.addColorStop(1,"rgba(4,6,12,.5)");
+    c.fillStyle=vg;c.fillRect(0,0,W,H);
+    /* the skeleton overlay is already drawn in stage coordinates */
+    c.drawImage(canvas,0,0,W,H);
+  }else{
+    /* no camera: the idle stage — degree glow and the yaz watermark */
+    var col=state.degree>0?GLOW_COLORS[state.degree-1]:"#2b4bd8";
+    var gr=Math.min(W,H)*0.46;
+    var rg=c.createRadialGradient(W/2,H*0.42,0,W/2,H*0.42,gr);
+    rg.addColorStop(0,hexA(col,state.sounding?0.5:0.3));rg.addColorStop(1,hexA(col,0));
+    c.fillStyle=rg;c.fillRect(0,0,W,H);
+    c.save();
+    c.globalAlpha=0.07;c.fillStyle="#e8483f";
+    c.font="400 "+Math.round(Math.min(sw*0.58,430)*k)+"px 'Noto Sans Tifinagh',sans-serif";
+    c.textAlign="center";c.textBaseline="middle";
+    c.fillText("ⵣ",W/2,H*0.44);
+    c.restore();
+  }
+  c.setTransform(k,0,0,k,0,0);
+  drawVidReadout(sw,sh);
+  c.setTransform(1,0,0,1,0,0);
+}
+function vidLoop(){
+  if(!vidRecording)return;
+  drawVidFrame();
+  vidRaf=requestAnimationFrame(vidLoop);
+}
+function clearVidTake(){
+  if(vidUrl){try{URL.revokeObjectURL(vidUrl)}catch(e){} vidUrl=null}
+  vidBlob=null;vidSecs=0;
+  var tv=$("takeVideo");
+  try{tv.pause()}catch(e){}
+  tv.removeAttribute("src");tv.load();
+  $("vidTakePanel").hidden=true;
+  syncRecBar();
+}
+function startVideoRecording(){
+  if(vidRecording)return;
+  if(isRecording()){setStatus("The audio recording is running — tap Stop on it first, then start the video.");return}
+  initAudio();
+  if(!AC){setStatus("Video recording needs the synth engine, which this browser couldn't start.",true);return}
+  if(typeof MediaRecorder==="undefined"||!vidCanvas.captureStream||!AC.createMediaStreamDestination){
+    setStatus("Video recording isn't supported in this browser — the audio Record button still works.",true);
+    return;
+  }
+  var mime=pickVidMime();
+  if(mime===null){
+    setStatus("Video recording isn't supported in this browser — the audio Record button still works.",true);
+    return;
+  }
+  if(AC.state==="suspended")AC.resume();
+  if(!audioDest){
+    try{audioDest=AC.createMediaStreamDestination();compNode.connect(audioDest)}catch(e){audioDest=null}
+  }
+  if(!audioDest){setStatus("Couldn't tap the synth output for the video — the audio Record button still works.",true);return}
+  clearTake();clearVidTake();
+  /* the canvas takes the stage's shape: portrait stage → portrait video */
+  var sw=stage.clientWidth,sh=stage.clientHeight;
+  var scale=Math.min(window.devicePixelRatio||1,2);
+  var longEdge=Math.max(sw,sh)*scale;
+  if(longEdge>1920)scale*=1920/longEdge;
+  vidCanvas.width=Math.max(2,Math.round(sw*scale));
+  vidCanvas.height=Math.max(2,Math.round(sh*scale));
+  vidW=vidCanvas.width;vidH=vidCanvas.height;
+  vidInstLabel=INST_LABELS[state.instrument]||"Warm synth";
+  vidKeyLabel=keyLabel();
+  vidChunks=[];
+  var tracks=[];
+  vidCanvas.captureStream(30).getVideoTracks().forEach(function(t){tracks.push(t)});
+  audioDest.stream.getAudioTracks().forEach(function(t){tracks.push(t)});
+  var combined=new MediaStream(tracks);
+  var opts={videoBitsPerSecond:6000000,audioBitsPerSecond:192000};
+  if(mime)opts.mimeType=mime;
+  try{vidRecorder=new MediaRecorder(combined,opts)}
+  catch(e){
+    try{vidRecorder=new MediaRecorder(combined)}catch(e2){vidRecorder=null}
+  }
+  if(!vidRecorder){
+    setStatus("Video recording couldn't start in this browser — the audio Record button still works.",true);
+    return;
+  }
+  vidMime=vidRecorder.mimeType||mime||"video/webm";
+  vidRecorder.ondataavailable=function(ev){if(ev.data&&ev.data.size)vidChunks.push(ev.data)};
+  vidRecorder.onstop=finishVideoTake;
+  vidRecorder.onerror=function(){if(vidRecording)stopVideoRecording()};
+  vidRecording=true;
+  vidStartAt=Date.now();
+  drawVidFrame();   /* paint a frame before the stream starts flowing */
+  try{vidRecorder.start(200)}
+  catch(e){
+    vidRecording=false;vidRecorder=null;
+    setStatus("Video recording couldn't start in this browser — the audio Record button still works.",true);
+    return;
+  }
+  vidRaf=requestAnimationFrame(vidLoop);
+  $("vidTime").textContent="0:00";
+  $("vidLive").hidden=false;
+  $("recBtn").disabled=true;
+  var vb=$("vidBtn");
+  vb.classList.add("recording");vb.setAttribute("aria-pressed","true");
+  vb.innerHTML='<span class="recdot" aria-hidden="true"></span>Stop · 0:00';
+  if(vidTimer)clearInterval(vidTimer);
+  vidTimer=setInterval(updateVidTimer,250);
+  syncRecBar();
+  setStatus(mode==="camera"?
+    "Recording video — camera, hands and sound together. Tap Stop when you're done to preview it.":
+    "Recording video — stage, readout and sound (no camera running). Tap Stop when you're done to preview it.");
+}
+function resetVidUI(){
+  $("vidLive").hidden=true;
+  $("recBtn").disabled=false;
+  var vb=$("vidBtn");
+  vb.classList.remove("recording");vb.setAttribute("aria-pressed","false");
+  vb.innerHTML='<span class="recdot" aria-hidden="true"></span>Video';
+  vidStartAt=0;
+  syncRecBar();
+}
+function stopVideoRecording(){
+  if(!vidRecording)return;
+  vidRecording=false;
+  if(vidRaf)cancelAnimationFrame(vidRaf);
+  if(vidTimer){clearInterval(vidTimer);vidTimer=null}
+  vidSecs=Math.max(1,Math.round((Date.now()-vidStartAt)/1000));
+  drawVidFrame();
+  var rec=vidRecorder;vidRecorder=null;
+  if(rec&&rec.state!=="inactive"){
+    try{rec.stop();return}catch(e){}
+  }
+  finishVideoTake();
+}
+function finishVideoTake(){
+  resetVidUI();
+  if(!vidChunks.length){syncRecBar();return}
+  vidBlob=new Blob(vidChunks,{type:vidMime});
+  vidChunks=[];
+  if(vidBlob.size<2048){
+    vidBlob=null;
+    setStatus("That video came out empty — this browser may not support video recording after all. Audio Record still works.",true);
+    syncRecBar();return;
+  }
+  vidUrl=URL.createObjectURL(vidBlob);
+  $("takeVideo").src=vidUrl;
+  var endInst=INST_LABELS[state.instrument]||vidInstLabel;
+  var instText=endInst!==vidInstLabel?(vidInstLabel+" → "+endInst):vidInstLabel;
+  var sizeTxt=vidBlob.size>=1048576?(vidBlob.size/1048576).toFixed(1)+" MB":Math.max(1,Math.round(vidBlob.size/1024))+" KB";
+  $("vidMeta").textContent=fmtRecTime(vidSecs)+" · "+vidW+"×"+vidH+(vidH>vidW?" · portrait":"")+
+    " · "+instText+" · key of "+vidKeyLabel+" · "+sizeTxt;
+  $("vidNote").textContent="";
+  $("vidTakePanel").hidden=false;
+  syncRecBar();
+  setStatus("Video recorded — press play to preview it, then share or download it below.");
+}
+function downloadVidTake(){
+  if(!vidBlob)return;
+  var a=document.createElement("a");
+  a.href=vidUrl;a.download=vidFilename();
+  document.body.appendChild(a);a.click();
+  setTimeout(function(){a.remove()},400);
+  $("vidNote").textContent="Saved as "+a.download+" — find it in your downloads.";
+}
+function shareVidTake(){
+  if(!vidBlob)return;
+  var fname=vidFilename(),file=null;
+  try{file=new File([vidBlob],fname,{type:vidBlob.type||"video/webm"})}catch(e){file=null}
+  if(file&&navigator.canShare){
+    try{if(!navigator.canShare({files:[file]}))file=null}catch(e){file=null}
+  }
+  if(file&&navigator.share){
+    navigator.share({files:[file],title:"GestureSynth video",
+      text:"A chord performance played by hand on GestureSynth by Benyahya."}).then(function(){
+      $("vidNote").textContent="Shared — nice one.";
+    }).catch(function(err){
+      if(err&&err.name==="AbortError")return; /* user closed the share sheet */
+      downloadVidTake();
+    });
+    return;
+  }
+  /* Web Share can't send files here: download is the fallback */
+  downloadVidTake();
+}
+$("vidBtn").addEventListener("click",function(){
+  if(vidRecording)stopVideoRecording();else startVideoRecording();
+});
+$("vidStopBtn").addEventListener("click",stopVideoRecording);
+$("vidShareBtn").addEventListener("click",shareVidTake);
+$("vidDownloadBtn").addEventListener("click",downloadVidTake);
+$("vidDiscardBtn").addEventListener("click",function(){
+  clearVidTake();
+  setStatus("Video discarded. Tap Video whenever you're ready to film another one.");
 });
 
 /* ---------------- rendering ---------------- */
